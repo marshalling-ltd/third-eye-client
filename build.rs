@@ -2,9 +2,11 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
+    // Plain "fluent" (not "fluent-dark") so AppWindow can switch the stock
+    // widgets between dark and light at runtime via Palette.color-scheme.
     slint_build::compile_with_config(
         "ui/app.slint",
-        slint_build::CompilerConfiguration::new().with_style("fluent-dark".to_string()),
+        slint_build::CompilerConfiguration::new().with_style("fluent".to_string()),
     )
     .expect("Slint compilation failed");
 

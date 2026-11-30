@@ -76,8 +76,30 @@ struct TileCoordinate {
 
 struct TileLoadResult {
     coord: TileCoordinate,
+    /// Style the frame was rendered in; results from before a theme switch
+    /// are dropped.
+    style: TileStyle,
     frame: Option<RgbaFrame>,
     error: Option<String>,
+}
+
+/// How OSM tiles are coloured, following the app's Appearance setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TileStyle {
+    /// Navy brand restyle (see `recolor_tile_dark`).
+    #[default]
+    Dark,
+    /// Standard OSM colours with slightly lighter water, for bright sunlight.
+    Light,
+}
+
+impl TileStyle {
+    fn apply(self, rgba: &mut [u8]) {
+        match self {
+            Self::Dark => recolor_tile_dark(rgba),
+            Self::Light => lighten_tile_water(rgba),
+        }
+    }
 }
 
 /// Data for a single visible tile, ready for the UI layer to convert into a
@@ -114,6 +136,7 @@ pub struct MapTilesState {
     disk_cache: Option<TileCacheStore>,
     /// Maximum bytes allowed for the disk tile cache.
     disk_cache_max_bytes: u64,
+    style: TileStyle,
 }
 
 impl MapTilesState {
@@ -135,7 +158,21 @@ impl MapTilesState {
             origin_y: 0.0,
             disk_cache: None,
             disk_cache_max_bytes: 0,
+            style: TileStyle::default(),
         }
+    }
+
+    /// Switches tile colouring. Decoded tiles are dropped so they reload in
+    /// the new style (from the disk cache when enabled); the caller should
+    /// request visible tiles again afterwards.
+    pub fn set_style(&mut self, style: TileStyle) {
+        if self.style == style {
+            return;
+        }
+        self.style = style;
+        self.loaded_tiles.clear();
+        self.loading_tiles.clear();
+        self.tile_cache.clear();
     }
 
     /// Configures the persistent disk tile cache. Pass `None` to disable.
@@ -390,37 +427,24 @@ impl MapTilesState {
                 let tx_for_thread = tx.clone();
                 let disk_cache = self.disk_cache.clone();
                 let disk_cache_max_bytes = self.disk_cache_max_bytes;
+                let style = self.style;
                 let spawn_result = thread::Builder::new()
                     .name(format!("osm-tile-{}-{}-{}", coord.z, coord.x, coord.y))
                     .spawn(move || {
-                        let outcome = load_osm_tile_cached(
+                        let loaded = load_osm_tile_cached(
                             client,
                             coord,
                             &user_agent,
                             disk_cache.as_ref(),
                             disk_cache_max_bytes,
-                        )
-                        .map_or_else(
-                            |err| TileLoadResult {
-                                coord,
-                                frame: None,
-                                error: Some(format!(
-                                    "Failed loading tile z{} x{} y{}: {err:#}",
-                                    coord.z, coord.x, coord.y
-                                )),
-                            },
-                            |frame| TileLoadResult {
-                                coord,
-                                frame: Some(frame),
-                                error: None,
-                            },
                         );
-                        let _ = tx_for_thread.send(outcome);
+                        let _ = tx_for_thread.send(tile_load_outcome(coord, style, loaded));
                     });
                 if let Err(err) = spawn_result {
                     self.loading_tiles.remove(&coord);
                     let _ = tx.send(TileLoadResult {
                         coord,
+                        style,
                         frame: None,
                         error: Some(format!(
                             "Failed spawning tile loader z{} x{} y{}: {err}",
@@ -436,6 +460,11 @@ impl MapTilesState {
         let mut changed = false;
         let mut latest_error = None;
         while let Ok(result) = self.tile_result_rx.try_recv() {
+            if result.style != self.style {
+                // Loaded before a theme switch; a fresh request is (or will
+                // be) in flight for the new style.
+                continue;
+            }
             self.loading_tiles.remove(&result.coord);
             if let Some(frame) = result.frame {
                 let image = rgba_frame_to_slint_image(&frame);
@@ -751,6 +780,35 @@ pub fn check_corelocation_warmup_fix(map: &MapState) -> Option<(f64, f64)> {
 // OSM tile loading
 // ---------------------------------------------------------------------------
 
+/// Turns a tile load into the message sent back to the UI thread, colouring
+/// successful frames in `style`.
+fn tile_load_outcome(
+    coord: TileCoordinate,
+    style: TileStyle,
+    loaded: Result<RgbaFrame>,
+) -> TileLoadResult {
+    match loaded {
+        Ok(mut frame) => {
+            style.apply(&mut frame.rgba);
+            TileLoadResult {
+                coord,
+                style,
+                frame: Some(frame),
+                error: None,
+            }
+        }
+        Err(err) => TileLoadResult {
+            coord,
+            style,
+            frame: None,
+            error: Some(format!(
+                "Failed loading tile z{} x{} y{}: {err:#}",
+                coord.z, coord.x, coord.y
+            )),
+        },
+    }
+}
+
 /// Loads a tile, checking the persistent disk cache first when available.
 /// On a cache miss the tile is fetched from the network and saved to disk.
 fn load_osm_tile_cached(
@@ -801,8 +859,7 @@ fn decode_png_to_frame(bytes: &[u8]) -> Result<RgbaFrame> {
         )
         .to_rgba8();
     let (width, height) = (image.width(), image.height());
-    let mut rgba = image.into_raw();
-    recolor_tile_dark(&mut rgba);
+    let rgba = image.into_raw();
     Ok(RgbaFrame {
         width,
         height,
@@ -825,10 +882,38 @@ const MAP_DARK_INK_LIGHTNESS: i32 = 232;
 /// below the OSM land colour so that white roads end up lighter than land.
 const MAP_DARK_PIVOT_SUM: i32 = 472;
 
+/// Minimum `max + min` channel sum for a pixel to count as a water fill in
+/// `lighten_tile_water`; keeps darker blue water labels untouched.
+const MAP_LIGHT_WATER_MIN_SUM: i32 = 300;
+/// Share (in fifths) of the distance to white that water fills are moved.
+const MAP_LIGHT_WATER_LIFT_FIFTHS: i32 = 2;
+
+/// Lightens OSM water fills a little for the light theme, in place, so the
+/// sea reads clearly in bright sunlight. OSM water is a pale cyan (#aad3df);
+/// any light pixel where blue and green clearly exceed red is moved 40% of
+/// the way to white. Everything else, and alpha, is untouched.
+fn lighten_tile_water(rgba: &mut [u8]) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        let [r, g, b] = [
+            i32::from(pixel[0]),
+            i32::from(pixel[1]),
+            i32::from(pixel[2]),
+        ];
+        let sum = r.max(g).max(b) + r.min(g).min(b);
+        if sum < MAP_LIGHT_WATER_MIN_SUM || b < r + 25 || g < r + 15 {
+            continue;
+        }
+        for channel in &mut pixel[..3] {
+            let value = i32::from(*channel);
+            *channel = (value + (255 - value) * MAP_LIGHT_WATER_LIFT_FIFTHS / 5) as u8;
+        }
+    }
+}
+
 /// Restyles a standard light OSM tile into the dark navy brand look, in place.
 ///
 /// Tiles stay cached on disk as the original PNG files; this runs after every
-/// decode, so the palette can change without invalidating the cache.
+/// decode, so the palette or theme can change without invalidating the cache.
 ///
 /// Lightness is remapped along a V-shaped curve (dark ink becomes bright,
 /// land becomes navy, white roads become a lighter slate), the result is
@@ -1083,10 +1168,103 @@ mod tests {
     }
 
     #[test]
-    fn decode_png_to_frame_applies_dark_restyle() {
-        let png = solid_png(8, 8, [255, 255, 255, 255]);
+    fn decode_png_to_frame_keeps_source_colours() {
+        let png = solid_png(8, 8, [0xf2, 0xef, 0xe9, 255]);
         let frame = decode_png_to_frame(&png).expect("decode ok");
-        assert_eq!(&frame.rgba[..4], &recolored([255, 255, 255, 255]));
+        assert_eq!(&frame.rgba[..4], &[0xf2, 0xef, 0xe9, 255]);
+    }
+
+    fn styled(style: TileStyle, pixel: [u8; 4]) -> [u8; 4] {
+        let mut rgba = pixel;
+        style.apply(&mut rgba);
+        rgba
+    }
+
+    #[test]
+    fn tile_style_dark_uses_navy_restyle() {
+        let pixel = [255, 255, 255, 255];
+        assert_eq!(styled(TileStyle::Dark, pixel), recolored(pixel));
+    }
+
+    #[test]
+    fn tile_style_light_keeps_land_roads_and_ink() {
+        for pixel in [
+            [0xf2, 0xef, 0xe9, 255],
+            [255, 255, 255, 255],
+            [0, 0, 0, 255],
+            [0xe8, 0x92, 0xa2, 255],
+            [0x4d, 0x80, 0xb3, 255],
+        ] {
+            assert_eq!(styled(TileStyle::Light, pixel), pixel);
+        }
+    }
+
+    #[test]
+    fn tile_style_light_lightens_water_keeping_hue_and_alpha() {
+        let [r, g, b, a] = styled(TileStyle::Light, [0xaa, 0xd3, 0xdf, 128]);
+        assert_eq!([r, g, b], [0xcc, 0xe4, 0xeb]);
+        assert!(b > g && g > r);
+        assert_eq!(a, 128);
+    }
+
+    #[test]
+    fn set_style_drops_decoded_tiles_and_stale_results() {
+        let mut state = MapTilesState::new();
+        let coord = TileCoordinate { z: 14, x: 1, y: 1 };
+        state
+            .tile_cache
+            .insert(coord, rgba_frame_to_slint_image(&solid_frame(256, 256)));
+        state
+            .loaded_tiles
+            .insert(coord, rgba_frame_to_slint_image(&solid_frame(256, 256)));
+        state
+            .tile_result_tx
+            .send(TileLoadResult {
+                coord,
+                style: TileStyle::Dark,
+                frame: Some(solid_frame(256, 256)),
+                error: None,
+            })
+            .unwrap();
+        state.set_style(TileStyle::Light);
+        assert!(state.tile_cache.is_empty() && state.loaded_tiles.is_empty());
+        let (changed, _) = state.poll_loaded_tiles(14);
+        assert!(!changed);
+        assert!(state.loaded_tiles.is_empty());
+    }
+
+    #[test]
+    fn set_style_same_style_keeps_decoded_tiles() {
+        let mut state = MapTilesState::new();
+        let coord = TileCoordinate { z: 14, x: 1, y: 1 };
+        state
+            .loaded_tiles
+            .insert(coord, rgba_frame_to_slint_image(&solid_frame(256, 256)));
+        state.set_style(TileStyle::Dark);
+        assert_eq!(state.loaded_tiles.len(), 1);
+    }
+
+    #[test]
+    fn tile_load_outcome_styles_successful_frames() {
+        let coord = TileCoordinate { z: 3, x: 2, y: 1 };
+        let mut frame = solid_frame(1, 1);
+        frame.rgba = vec![0xaa, 0xd3, 0xdf, 255];
+        let result = tile_load_outcome(coord, TileStyle::Light, Ok(frame));
+        assert_eq!(result.style, TileStyle::Light);
+        assert!(result.error.is_none());
+        let frame = result.frame.expect("frame");
+        assert_eq!(&frame.rgba[..], &[0xcc, 0xe4, 0xeb, 255]);
+    }
+
+    #[test]
+    fn tile_load_outcome_reports_errors_with_coordinates() {
+        let coord = TileCoordinate { z: 3, x: 2, y: 1 };
+        let result = tile_load_outcome(coord, TileStyle::Dark, Err(anyhow::anyhow!("offline")));
+        assert!(result.frame.is_none());
+        assert_eq!(
+            result.error.as_deref(),
+            Some("Failed loading tile z3 x2 y1: offline")
+        );
     }
 
     #[test]
@@ -1271,6 +1449,7 @@ mod tests {
             .tile_result_tx
             .send(TileLoadResult {
                 coord,
+                style: TileStyle::Dark,
                 frame: Some(solid_frame(256, 256)),
                 error: None,
             })
@@ -1292,6 +1471,7 @@ mod tests {
             .tile_result_tx
             .send(TileLoadResult {
                 coord,
+                style: TileStyle::Dark,
                 frame: None,
                 error: Some("boom".to_string()),
             })
@@ -1309,6 +1489,7 @@ mod tests {
             .tile_result_tx
             .send(TileLoadResult {
                 coord,
+                style: TileStyle::Dark,
                 frame: Some(solid_frame(256, 256)),
                 error: None,
             })
@@ -1409,16 +1590,20 @@ mod tests {
         let mut state = MapTilesState::new();
         state.update_visible_size(256.0, 256.0, 3);
         state.center_on_location(0.0, 0.0, 3);
-        let (min_x, min_y, max_x, max_y, world_tiles) = state.visible_tile_bounds(3, 3);
+        // Out-of-world coords are never requested, so caching them is harmless.
+        let (min_x, min_y, max_x, max_y, _) = state.visible_tile_bounds(3, 3);
         for x in min_x..max_x {
             for y in min_y..max_y {
-                if (0..world_tiles).contains(&x) && (0..world_tiles).contains(&y) {
-                    state
-                        .tile_cache
-                        .insert(TileCoordinate { z: 3, x, y }, blank_image());
-                }
+                state
+                    .tile_cache
+                    .insert(TileCoordinate { z: 3, x, y }, blank_image());
             }
         }
+        // With no fallback zoom, a loaded tile from another zoom is dropped.
+        state.fallback_zoom = None;
+        state
+            .loaded_tiles
+            .insert(TileCoordinate { z: 2, x: 0, y: 0 }, blank_image());
         state.request_visible_tiles(3, "agent");
         // SAFETY: env access serialised by OSM_ENV_LOCK.
         unsafe { std::env::remove_var("OSM_TILES_URL") };
@@ -1442,14 +1627,12 @@ mod tests {
                 .insert(TileCoordinate { z: 3, x: i, y: 0 }, blank_image());
         }
         // Pre-fill the actual visible coords so the request needs no network.
-        let (min_x, min_y, max_x, max_y, world_tiles) = state.visible_tile_bounds(14, 14);
+        let (min_x, min_y, max_x, max_y, _) = state.visible_tile_bounds(14, 14);
         for x in min_x..max_x {
             for y in min_y..max_y {
-                if (0..world_tiles).contains(&x) && (0..world_tiles).contains(&y) {
-                    state
-                        .tile_cache
-                        .insert(TileCoordinate { z: 14, x, y }, blank_image());
-                }
+                state
+                    .tile_cache
+                    .insert(TileCoordinate { z: 14, x, y }, blank_image());
             }
         }
         state.request_visible_tiles(14, "agent");
@@ -1457,6 +1640,127 @@ mod tests {
         unsafe { std::env::remove_var("OSM_TILES_URL") };
         assert!(state.tile_cache.keys().all(|c| c.z >= 12 && c.z <= 16));
         assert!(state.loading_tiles.is_empty());
+    }
+
+    #[test]
+    fn request_visible_tiles_keeps_fallback_zoom_tiles_in_view() {
+        let _guard = lock_osm_env();
+        // SAFETY: env access serialised by OSM_ENV_LOCK.
+        unsafe { std::env::set_var("OSM_TILES_URL", "http://127.0.0.1:1") };
+        let mut state = MapTilesState::new();
+        state.update_visible_size(256.0, 256.0, 4);
+        state.center_on_location(0.0, 0.0, 4);
+        state.fallback_zoom = Some(3);
+        let (fmin_x, fmin_y, _, _, _) = state.visible_tile_bounds(4, 3);
+        let in_view = TileCoordinate {
+            z: 3,
+            x: fmin_x.max(0),
+            y: fmin_y.max(0),
+        };
+        // Zoom 3 is 8 tiles wide, so x = 8 is past the world edge.
+        let off_view = TileCoordinate { z: 3, x: 8, y: 0 };
+        let other_zoom = TileCoordinate { z: 9, x: 0, y: 0 };
+        for coord in [in_view, off_view, other_zoom] {
+            state.loaded_tiles.insert(coord, blank_image());
+        }
+        let (min_x, min_y, max_x, max_y, _) = state.visible_tile_bounds(4, 4);
+        for x in min_x..max_x {
+            for y in min_y..max_y {
+                state
+                    .tile_cache
+                    .insert(TileCoordinate { z: 4, x, y }, blank_image());
+            }
+        }
+        // A visible tile already in flight is skipped, not re-requested.
+        let pending = TileCoordinate {
+            z: 4,
+            x: min_x,
+            y: min_y,
+        };
+        state.loading_tiles.insert(pending);
+        // Blank agent falls back to the default user agent.
+        state.request_visible_tiles(4, "   ");
+        // SAFETY: env access serialised by OSM_ENV_LOCK.
+        unsafe { std::env::remove_var("OSM_TILES_URL") };
+        assert!(state.loaded_tiles.contains_key(&in_view));
+        assert!(!state.loaded_tiles.contains_key(&off_view));
+        assert!(!state.loaded_tiles.contains_key(&other_zoom));
+        assert!(!state.loaded_tiles.contains_key(&pending));
+        assert_eq!(state.loading_tiles.len(), 1);
+    }
+
+    #[test]
+    fn request_visible_tiles_skips_coords_outside_world() {
+        let _guard = lock_osm_env();
+        // SAFETY: env access serialised by OSM_ENV_LOCK.
+        unsafe { std::env::set_var("OSM_TILES_URL", "http://127.0.0.1:1") };
+        let mut state = MapTilesState::new();
+        // Viewport wider than the zoom-0 world, so bounds start below zero.
+        state.update_visible_size(512.0, 512.0, 0);
+        state.center_on_location(0.0, 0.0, 0);
+        let (min_x, _, _, _, _) = state.visible_tile_bounds(0, 0);
+        assert!(min_x < 0);
+        let only = TileCoordinate { z: 0, x: 0, y: 0 };
+        state.tile_cache.insert(only, blank_image());
+        state.request_visible_tiles(0, "agent");
+        // SAFETY: env access serialised by OSM_ENV_LOCK.
+        unsafe { std::env::remove_var("OSM_TILES_URL") };
+        assert!(state.loading_tiles.is_empty());
+        assert_eq!(state.loaded_tiles.len(), 1);
+        assert!(state.loaded_tiles.contains_key(&only));
+    }
+
+    #[test]
+    fn poll_loaded_tiles_ignores_errors_for_other_zoom() {
+        let mut state = MapTilesState::new();
+        let coord = TileCoordinate { z: 9, x: 1, y: 1 };
+        state.loading_tiles.insert(coord);
+        state
+            .tile_result_tx
+            .send(TileLoadResult {
+                coord,
+                style: TileStyle::Dark,
+                frame: None,
+                error: Some("stale".to_string()),
+            })
+            .unwrap();
+        let (changed, err) = state.poll_loaded_tiles(14);
+        assert!(!changed);
+        assert!(err.is_none());
+        assert!(!state.loading_tiles.contains(&coord));
+    }
+
+    #[test]
+    fn set_disk_cache_none_disables_cache() {
+        let mut state = MapTilesState::new();
+        state.set_disk_cache(None, 1234);
+        assert!(state.disk_cache.is_none());
+        assert_eq!(state.disk_cache_max_bytes, 1234);
+    }
+
+    #[test]
+    fn lat_lon_to_view_px_matches_world_projection() {
+        let mut state = MapTilesState::new();
+        state.update_visible_size(800.0, 600.0, 10);
+        state.center_on_location(45.0, 15.0, 10);
+        let (wx, wy) = lat_lon_to_world_px_f64(45.0, 15.0, 10);
+        assert_eq!(
+            state.lat_lon_to_view_px(45.0, 15.0, 10),
+            state.world_to_view(wx, wy)
+        );
+    }
+
+    #[test]
+    fn load_osm_tile_cached_reports_connection_failure() {
+        let _guard = lock_osm_env();
+        // SAFETY: env access serialised by OSM_ENV_LOCK.
+        unsafe { std::env::set_var("OSM_TILES_URL", "http://127.0.0.1:1") };
+        let coord = TileCoordinate { z: 3, x: 1, y: 2 };
+        let err = load_osm_tile_cached(Client::new(), coord, "agent", None, 0)
+            .expect_err("nothing listens on port 1");
+        // SAFETY: env access serialised by OSM_ENV_LOCK.
+        unsafe { std::env::remove_var("OSM_TILES_URL") };
+        assert!(format!("{err:#}").contains("tile request failed"));
     }
 
     // -----------------------------------------------------------------------

@@ -1,14 +1,57 @@
 // Shared design tokens. Pages and components take colours, spacing and type
 // sizes from here instead of writing hex values and pixel sizes inline.
+//
+// Every colour has a dark and a light value. `dark` is set from the
+// Appearance setting (see AppWindow.light-theme); the dark values are the
+// original look, the light values are derived from them.
+//
+// Video and map HUD panels (stream_page.slint, map_page.slint, the media
+// telemetry bar) use the `hud-*` colours, which turn light in light mode so
+// they stay readable in bright sunlight.
 export global Theme {
-    // Colours
-    out property <color> text-secondary: #c7ccd6;
-    out property <color> text-muted: #8f96a3;
-    out property <color> border: #3f4148;
-    out property <color> surface: #ffffff0a;
+    in-out property <bool> dark: true;
+
+    // Text
+    out property <color> text-primary: root.dark ? #ffffff : #16181d;
+    out property <color> text-secondary: root.dark ? #c7ccd6 : #3a3f48;
+    out property <color> text-muted: root.dark ? #8f96a3 : #5c6370;
+    out property <color> text-faint: root.dark ? #666666 : #80868f;
+    out property <color> text-disabled: root.dark ? #555555 : #9aa0a8;
+
+    // Surfaces, from back to front
+    out property <color> background: root.dark ? #202328 : #f3f4f6;
+    out property <color> bar: root.dark ? #1f2127 : #ffffff;
+    out property <color> surface-sunken: root.dark ? #111318 : #e6e8ec;
+    out property <color> surface-input: root.dark ? #1a1c22 : #ffffff;
+    out property <color> surface-raised: root.dark ? #262931 : #f1f3f6;
+    out property <color> surface: root.dark ? #ffffff0a : #0000000a;
+    out property <color> hover: root.dark ? #ffffff0d : #0000000d;
+    out property <color> hover-strong: root.dark ? #ffffff12 : #00000012;
+
+    // Lines
+    out property <color> border: root.dark ? #3f4148 : #d3d7de;
+    out property <color> border-strong: root.dark ? #55585f : #aeb3bc;
+    out property <color> border-subtle: root.dark ? #2b2d34 : #e2e5ea;
+
+    // Accent and status
     out property <color> accent: #0a84ff;
-    out property <color> success: #22cc44;
-    out property <color> danger: #ff453a;
+    out property <color> success: root.dark ? #22cc44 : #1e9e3a;
+    out property <color> danger: root.dark ? #ff453a : #d92d20;
+    out property <color> danger-soft: root.dark ? #30181888 : #ffd9d688;
+
+    // Map and video HUD (panels floating over tiles or imagery). Light mode
+    // uses near-opaque white panels with dark ink so they stay readable in
+    // direct sunlight on deck.
+    out property <color> hud-panel: root.dark ? #0d1a2acc : #ffffffe0;
+    out property <color> hud-panel-strong: root.dark ? #0d1a2aee : #fffffff5;
+    out property <color> hud-text: root.dark ? #ffffff : #10161f;
+    out property <color> hud-label: root.dark ? #8f96a3 : #4a525e;
+    out property <color> hud-highlight: root.dark ? #aaccff : #0b5cad;
+    out property <color> hud-ok: root.dark ? #22cc44 : #188a32;
+    out property <color> hud-warn: root.dark ? #ffaa00 : #b86e00;
+    out property <color> hud-bad: root.dark ? #ff4444 : #d92d20;
+    // Map background behind tiles: navy restyle in dark, OSM land in light.
+    out property <color> map-canvas: root.dark ? #0d1b2a : #f2efe9;
 
     // Spacing scale
     out property <length> space-xs: 4px;

@@ -158,6 +158,35 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn install_writes_under_xdg_data_home() {
+        let dir = temp_data_dir("xdg");
+        // SAFETY: no other test in this crate reads XDG_DATA_HOME or APPIMAGE.
+        unsafe {
+            std::env::set_var("XDG_DATA_HOME", &dir);
+            std::env::set_var("APPIMAGE", "/opt/T.AppImage");
+        }
+        let result = install();
+        // SAFETY: as above.
+        unsafe {
+            std::env::remove_var("XDG_DATA_HOME");
+            std::env::remove_var("APPIMAGE");
+        }
+        result.unwrap();
+        assert!(entry(&dir).exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn write_if_changed_fails_when_parent_is_a_file() {
+        let dir = temp_data_dir("parent-file");
+        fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("blocker");
+        fs::write(&blocker, b"x").unwrap();
+        assert!(write_if_changed(&blocker.join("f.txt"), b"a").is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
     fn temp_data_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("te-desktop-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -171,9 +200,13 @@ mod tests {
     #[test]
     fn install_from_appimage_writes_visible_entry_and_icon() {
         let dir = temp_data_dir("appimage");
-        install_into(&dir, Some(PathBuf::from("/opt/T.AppImage")), true, || {
-            panic!("current_exe must not be used for AppImages")
-        })
+        // The Exec= assertion below proves current_exe wasn't used.
+        install_into(
+            &dir,
+            Some(PathBuf::from("/opt/T.AppImage")),
+            true,
+            std::env::current_exe,
+        )
         .unwrap();
         let body = fs::read_to_string(entry(&dir)).unwrap();
         assert!(body.contains("Exec=\"/opt/T.AppImage\"\n"));

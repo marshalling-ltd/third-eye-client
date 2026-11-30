@@ -1,4 +1,5 @@
 import { VerticalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
 
 export struct MapTile {
     x: length,
@@ -84,8 +85,9 @@ export component MapPage inherits Rectangle {
         width: parent.width;
         height: parent.height;
         clip: true;
-        // Matches the land colour of the recoloured tiles (see `recolor_tile_dark`).
-        background: #0d1b2a;
+        // Matches the land colour of the tiles for the current theme
+        // (see `TileStyle` in map.rs).
+        background: Theme.map-canvas;
 
         map_fli := Flickable {
             content-x <=> root.map_viewport_x;
@@ -166,7 +168,7 @@ export component MapPage inherits Rectangle {
                 x: root.nearby_pins[root.nearby_detail_index].x - self.width / 2;
                 y: root.nearby_pins[root.nearby_detail_index].y - self.height - 14px;
                 border-radius: 8px;
-                background: #0d1a2aee;
+                background: Theme.hud-panel-strong;
                 border-width: 1px;
                 border-color: #0a84ff44;
 
@@ -177,7 +179,7 @@ export component MapPage inherits Rectangle {
                         text: root.nearby_pins[root.nearby_detail_index].label;
                         font-size: 12px;
                         font-weight: 700;
-                        color: #ffffff;
+                        color: Theme.hud-text;
                         wrap: word-wrap;
                         overflow: elide;
                     }
@@ -186,7 +188,7 @@ export component MapPage inherits Rectangle {
                             ? "Area of Interest"
                             : (root.nearby_pins[root.nearby_detail_index].kind == 2 ? "Magnetograph" : (root.nearby_pins[root.nearby_detail_index].kind == 3 ? "Active fire (satellite)" : "Point of Interest"));
                         font-size: 10px;
-                        color: #8f96a3;
+                        color: Theme.hud-label;
                     }
                 }
             }
@@ -254,12 +256,12 @@ export component MapPage inherits Rectangle {
                 x: root.map_pin_world_x - self.width / 2;
                 y: root.map_pin_world_y + 30px;
                 border-radius: 4px;
-                background: #000000aa;
+                background: Theme.hud-panel;
 
                 Text {
                     text: root.pin_lat_lon_short;
                     font-size: 11px;
-                    color: #ffffff;
+                    color: Theme.hud-text;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -324,7 +326,7 @@ export component MapPage inherits Rectangle {
 
         if root.map_tiles.length == 0 : Text {
             text: "Loading map tiles...";
-            color: #888888;
+            color: Theme.hud-label;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -338,7 +340,7 @@ export component MapPage inherits Rectangle {
             x: parent.width - self.width - 10px;
             y: 52px;
             border-radius: 12px;
-            background: #0d1a2acc;
+            background: Theme.hud-panel;
             border-width: 1px;
             border-color: #0a84ff44;
 
@@ -354,7 +356,7 @@ export component MapPage inherits Rectangle {
                 Text {
                     text: "+";
                     font-size: 26px;
-                    color: #ffffff;
+                    color: Theme.hud-text;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -391,7 +393,7 @@ export component MapPage inherits Rectangle {
                 Text {
                     text: "\u{2212}";
                     font-size: 26px;
-                    color: #ffffff;
+                    color: Theme.hud-text;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -433,7 +435,7 @@ export component MapPage inherits Rectangle {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-width: 2px;
-                    border-color: #ffffff;
+                    border-color: Theme.hud-text;
                     border-radius: 8px;
                     background: #00000000;
                 }
@@ -444,7 +446,7 @@ export component MapPage inherits Rectangle {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 2px;
-                    background: #ffffff;
+                    background: Theme.hud-text;
                 }
                 // Crosshair top
                 Rectangle {
@@ -452,7 +454,7 @@ export component MapPage inherits Rectangle {
                     height: 5px;
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - 16px) / 2 - self.height;
-                    background: #ffffff;
+                    background: Theme.hud-text;
                 }
                 // Crosshair bottom
                 Rectangle {
@@ -460,7 +462,7 @@ export component MapPage inherits Rectangle {
                     height: 5px;
                     x: (parent.width - self.width) / 2;
                     y: (parent.height + 16px) / 2;
-                    background: #ffffff;
+                    background: Theme.hud-text;
                 }
                 // Crosshair left
                 Rectangle {
@@ -468,7 +470,7 @@ export component MapPage inherits Rectangle {
                     height: 2px;
                     x: (parent.width - 16px) / 2 - self.width;
                     y: (parent.height - self.height) / 2;
-                    background: #ffffff;
+                    background: Theme.hud-text;
                 }
                 // Crosshair right
                 Rectangle {
@@ -476,7 +478,7 @@ export component MapPage inherits Rectangle {
                     height: 2px;
                     x: (parent.width + 16px) / 2;
                     y: (parent.height - self.height) / 2;
-                    background: #ffffff;
+                    background: Theme.hud-text;
                 }
 
                 btn-center-ta := TouchArea {
@@ -503,14 +505,14 @@ export component MapPage inherits Rectangle {
             border-radius: 8px;
             background: nmea_ta.pressed
                 ? #0a84ff55
-                : (nmea_ta.has-hover ? #0a84ff33 : #0d1a2acc);
+                : (nmea_ta.has-hover ? #0a84ff33 : Theme.hud-panel);
             border-width: 1px;
             border-color: root.nmea_has_fix ? #22cc4466 : #ff444466;
             animate background { duration: 120ms; }
 
             Text {
                 text: "GPS";
-                color: #8f96a3;
+                color: Theme.hud-label;
                 font-size: 9px;
                 x: 8px;
                 vertical-alignment: center;
@@ -520,8 +522,8 @@ export component MapPage inherits Rectangle {
                     ? (root.nmea_has_fix ? "OK" : "..")
                     : "--";
                 color: root.nmea_gps_running
-                    ? (root.nmea_has_fix ? #22cc44 : #ffaa00)
-                    : #ff4444;
+                    ? (root.nmea_has_fix ? Theme.hud-ok : Theme.hud-warn)
+                    : Theme.hud-bad;
                 font-size: 11px;
                 font-weight: 700;
                 x: 42px;
@@ -540,7 +542,7 @@ export component MapPage inherits Rectangle {
             x: parent.width - self.width - 10px;
             y: parent.height - self.height - 10px;
             border-radius: 6px;
-            background: #0d1a2acc;
+            background: Theme.hud-panel;
             border-width: 1px;
             border-color: #0a84ff44;
 
@@ -550,7 +552,7 @@ export component MapPage inherits Rectangle {
                 height: 2px;
                 x: (parent.width - self.width) / 2;
                 y: 6px;
-                background: #ffffff;
+                background: Theme.hud-text;
             }
             // Left tick
             Rectangle {
@@ -558,7 +560,7 @@ export component MapPage inherits Rectangle {
                 height: 8px;
                 x: (parent.width - root.scale_bar_width) / 2;
                 y: 3px;
-                background: #ffffff;
+                background: Theme.hud-text;
             }
             // Right tick
             Rectangle {
@@ -566,13 +568,13 @@ export component MapPage inherits Rectangle {
                 height: 8px;
                 x: (parent.width + root.scale_bar_width) / 2 - 1px;
                 y: 3px;
-                background: #ffffff;
+                background: Theme.hud-text;
             }
             // Scale label
             Text {
                 text: root.scale_bar_text;
                 font-size: 11px;
-                color: #ffffff;
+                color: Theme.hud-text;
                 width: parent.width;
                 y: 12px;
                 horizontal-alignment: center;

@@ -1,4 +1,5 @@
-import { Button, CheckBox, ComboBox, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, HorizontalBox, LineEdit, Palette, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Theme } from "theme.slint";
 import { MapTile, MapPage, NearbyPin, AoiShape } from "pages/map_page.slint";
 import { StreamPage } from "pages/stream_page.slint";
 import { MediaRow, MediaPage } from "pages/media_page.slint";
@@ -31,6 +32,19 @@ export component AppWindow inherits Window {
     in-out property <string> rov_status_udp_port;
     in-out property <string> osm_tile_user_agent;
     in-out property <bool> use_saved_map_tiles: false;
+
+    // Appearance: false = dark (default), true = light. Rust sets it at
+    // startup from the saved `client.theme` setting; set_light_theme saves a
+    // change. Drives both our Theme tokens and the stock widget palette.
+    in-out property <bool> light_theme: false;
+    callback set_light_theme(bool);
+    function apply_theme() {
+        Theme.dark = !root.light_theme;
+        Palette.color-scheme = root.light_theme ? ColorScheme.light : ColorScheme.dark;
+    }
+    init => { root.apply_theme(); }
+    changed light_theme => { root.apply_theme(); }
+
     in-out property <string> max_tile_storage_mb: "1024";
     in-out property <string> tile_cache_size_text;
     in-out property <string> rov_info;
@@ -288,7 +302,7 @@ export component AppWindow inherits Window {
             y: (root.active_screen == 0 || root.active_screen == 1) ? 0px : top_bar.height;
             width: parent.width;
             height: parent.height - self.y;
-            background: #202328;
+            background: Theme.background;
 
             // GPS screen
             if root.active_screen == 3 : ScrollView {
@@ -311,7 +325,7 @@ export component AppWindow inherits Window {
                     }
 
                     // --- Protocol selector ---
-                    Text { text: "GPS protocol:"; font-size: 13px; color: #8f96a3; }
+                    Text { text: "GPS protocol:"; font-size: 13px; color: Theme.text-muted; }
                     HorizontalBox {
                         spacing: 6px;
                         Rectangle {
@@ -319,12 +333,12 @@ export component AppWindow inherits Window {
                             height: 36px;
                             border-radius: 6px;
                             border-width: root.nmea_gps_protocol == 0 ? 2px : 1px;
-                            border-color: root.nmea_gps_protocol == 0 ? #0a84ff : #3f4148;
-                            background: root.nmea_gps_protocol == 0 ? #0a84ff18 : #1a1c22;
+                            border-color: root.nmea_gps_protocol == 0 ? Theme.accent : Theme.border;
+                            background: root.nmea_gps_protocol == 0 ? #0a84ff18 : Theme.surface-input;
                             Text {
                                 text: "NMEA";
                                 font-size: 13px;
-                                color: root.nmea_gps_protocol == 0 ? #ffffff : #8f96a3;
+                                color: root.nmea_gps_protocol == 0 ? Theme.text-primary : Theme.text-muted;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -337,12 +351,12 @@ export component AppWindow inherits Window {
                             height: 36px;
                             border-radius: 6px;
                             border-width: root.nmea_gps_protocol == 1 ? 2px : 1px;
-                            border-color: root.nmea_gps_protocol == 1 ? #0a84ff : #3f4148;
-                            background: root.nmea_gps_protocol == 1 ? #0a84ff18 : #1a1c22;
+                            border-color: root.nmea_gps_protocol == 1 ? Theme.accent : Theme.border;
+                            background: root.nmea_gps_protocol == 1 ? #0a84ff18 : Theme.surface-input;
                             Text {
                                 text: "TAIP";
                                 font-size: 13px;
-                                color: root.nmea_gps_protocol == 1 ? #ffffff : #8f96a3;
+                                color: root.nmea_gps_protocol == 1 ? Theme.text-primary : Theme.text-muted;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -353,7 +367,7 @@ export component AppWindow inherits Window {
                     }
 
                     // --- Connection mode selector ---
-                    Text { text: "Connection mode:"; font-size: 13px; color: #8f96a3; }
+                    Text { text: "Connection mode:"; font-size: 13px; color: Theme.text-muted; }
                     HorizontalBox {
                         spacing: 6px;
                         Rectangle {
@@ -361,12 +375,12 @@ export component AppWindow inherits Window {
                             height: 36px;
                             border-radius: 6px;
                             border-width: root.nmea_gps_mode == 0 ? 2px : 1px;
-                            border-color: root.nmea_gps_mode == 0 ? #0a84ff : #3f4148;
-                            background: root.nmea_gps_mode == 0 ? #0a84ff18 : #1a1c22;
+                            border-color: root.nmea_gps_mode == 0 ? Theme.accent : Theme.border;
+                            background: root.nmea_gps_mode == 0 ? #0a84ff18 : Theme.surface-input;
                             Text {
                                 text: "TCP Listen";
                                 font-size: 13px;
-                                color: root.nmea_gps_mode == 0 ? #ffffff : #8f96a3;
+                                color: root.nmea_gps_mode == 0 ? Theme.text-primary : Theme.text-muted;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -379,12 +393,12 @@ export component AppWindow inherits Window {
                             height: 36px;
                             border-radius: 6px;
                             border-width: root.nmea_gps_mode == 1 ? 2px : 1px;
-                            border-color: root.nmea_gps_mode == 1 ? #0a84ff : #3f4148;
-                            background: root.nmea_gps_mode == 1 ? #0a84ff18 : #1a1c22;
+                            border-color: root.nmea_gps_mode == 1 ? Theme.accent : Theme.border;
+                            background: root.nmea_gps_mode == 1 ? #0a84ff18 : Theme.surface-input;
                             Text {
                                 text: "Connect to TCP Server";
                                 font-size: 13px;
-                                color: root.nmea_gps_mode == 1 ? #ffffff : #8f96a3;
+                                color: root.nmea_gps_mode == 1 ? Theme.text-primary : Theme.text-muted;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -397,12 +411,12 @@ export component AppWindow inherits Window {
                             height: 36px;
                             border-radius: 6px;
                             border-width: root.nmea_gps_mode == 2 ? 2px : 1px;
-                            border-color: root.nmea_gps_mode == 2 ? #0a84ff : #3f4148;
-                            background: root.nmea_gps_mode == 2 ? #0a84ff18 : #1a1c22;
+                            border-color: root.nmea_gps_mode == 2 ? Theme.accent : Theme.border;
+                            background: root.nmea_gps_mode == 2 ? #0a84ff18 : Theme.surface-input;
                             Text {
                                 text: "Bluetooth";
                                 font-size: 13px;
-                                color: root.nmea_gps_mode == 2 ? #ffffff : #8f96a3;
+                                color: root.nmea_gps_mode == 2 ? Theme.text-primary : Theme.text-muted;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -418,7 +432,7 @@ export component AppWindow inherits Window {
                         Text {
                             text: "The laptop listens for incoming NMEA connections from a phone GPS app (e.g. GPS2IP, GPSd Forwarder). Configure the app to connect to the address and port shown below.";
                             wrap: word-wrap;
-                            color: #8f96a3;
+                            color: Theme.text-muted;
                             font-size: 12px;
                         }
                         Text { text: "TCP listen address (auto-detected, editable):"; }
@@ -443,7 +457,7 @@ export component AppWindow inherits Window {
                         Text {
                             text: "Connect to a device running an NMEA server app (e.g. Android app like GPS Tether Server, ShareGPS). The laptop connects as a TCP client to the phone's IP and port.";
                             wrap: word-wrap;
-                            color: #8f96a3;
+                            color: Theme.text-muted;
                             font-size: 12px;
                         }
                         Text { text: "Phone server IP address:"; }
@@ -468,7 +482,7 @@ export component AppWindow inherits Window {
                         Text {
                             text: "Connects to a GPS device via serial port (Bluetooth SPP or USB serial). The selected COM/serial port must be visible to the OS.";
                             wrap: word-wrap;
-                            color: #8f96a3;
+                            color: Theme.text-muted;
                             font-size: 12px;
                         }
                         Text { text: "Detected serial ports (Bluetooth/USB):"; }
@@ -553,7 +567,7 @@ export component AppWindow inherits Window {
                                 ? (root.nmea_has_fix ? "OK" : "..")
                                 : "--";
                             color: root.nmea_gps_running
-                                ? (root.nmea_has_fix ? #22cc44 : #ffaa00)
+                                ? (root.nmea_has_fix ? Theme.success : #ffaa00)
                                 : #ff4444;
                             font-size: 14px;
                             font-weight: 700;
@@ -587,6 +601,8 @@ export component AppWindow inherits Window {
                 rov_status_udp_port <=> root.rov_status_udp_port;
                 osm_tile_user_agent <=> root.osm_tile_user_agent;
                 use_saved_map_tiles <=> root.use_saved_map_tiles;
+                light_theme <=> root.light_theme;
+                light_theme_toggled(light) => { root.set_light_theme(light); }
                 max_tile_storage_mb <=> root.max_tile_storage_mb;
                 tile_cache_size_text: root.tile_cache_size_text;
                 rov_info: root.rov_info;

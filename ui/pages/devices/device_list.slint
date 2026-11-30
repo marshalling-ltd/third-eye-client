@@ -1,4 +1,5 @@
 import { Button, HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
 
 export struct DeviceRow {
     id: string,
@@ -22,7 +23,7 @@ component DeviceGridHeader inherits HorizontalBox {
         horizontal-stretch: 1;
         font-size: 11px;
         font-weight: 700;
-        color: #8f96a3;
+        color: Theme.text-muted;
     }
     Text {
         text: "Category";
@@ -30,7 +31,7 @@ component DeviceGridHeader inherits HorizontalBox {
         horizontal-stretch: 0;
         font-size: 11px;
         font-weight: 700;
-        color: #8f96a3;
+        color: Theme.text-muted;
     }
     Text {
         text: "Type";
@@ -38,7 +39,7 @@ component DeviceGridHeader inherits HorizontalBox {
         horizontal-stretch: 0;
         font-size: 11px;
         font-weight: 700;
-        color: #8f96a3;
+        color: Theme.text-muted;
     }
     Text {
         text: "Created";
@@ -46,7 +47,7 @@ component DeviceGridHeader inherits HorizontalBox {
         horizontal-stretch: 0;
         font-size: 11px;
         font-weight: 700;
-        color: #8f96a3;
+        color: Theme.text-muted;
     }
     Text {
         text: "Sync";
@@ -54,7 +55,7 @@ component DeviceGridHeader inherits HorizontalBox {
         horizontal-stretch: 0;
         font-size: 11px;
         font-weight: 700;
-        color: #8f96a3;
+        color: Theme.text-muted;
         horizontal-alignment: center;
     }
     Text {
@@ -63,7 +64,7 @@ component DeviceGridHeader inherits HorizontalBox {
         horizontal-stretch: 0;
         font-size: 11px;
         font-weight: 700;
-        color: #8f96a3;
+        color: Theme.text-muted;
         horizontal-alignment: center;
     }
 }
@@ -82,7 +83,7 @@ component DeviceGridRow inherits Rectangle {
 
     height: 46px;
     border-radius: 6px;
-    background: touch.has-hover ? #ffffff12 : transparent;
+    background: touch.has-hover ? Theme.hover-strong : transparent;
     animate background { duration: 100ms; }
 
     HorizontalBox {
@@ -99,7 +100,7 @@ component DeviceGridRow inherits Rectangle {
             text: root.row_category;
             width: 130px;
             horizontal-stretch: 0;
-            color: #8f96a3;
+            color: Theme.text-muted;
             font-size: 12px;
             overflow: elide;
             vertical-alignment: center;
@@ -108,7 +109,7 @@ component DeviceGridRow inherits Rectangle {
             text: root.row_type;
             width: 130px;
             horizontal-stretch: 0;
-            color: #8f96a3;
+            color: Theme.text-muted;
             font-size: 12px;
             overflow: elide;
             vertical-alignment: center;
@@ -117,7 +118,7 @@ component DeviceGridRow inherits Rectangle {
             text: root.row_created;
             width: 150px;
             horizontal-stretch: 0;
-            color: #8f96a3;
+            color: Theme.text-muted;
             font-size: 11px;
             overflow: elide;
             vertical-alignment: center;
@@ -156,7 +157,7 @@ component DeviceGridRow inherits Rectangle {
                 border-color: #22cc4466;
                 Text {
                     text: "ACTIVE";
-                    color: #22cc44;
+                    color: Theme.success;
                     font-size: 9px;
                     font-weight: 700;
                     horizontal-alignment: center;
@@ -211,7 +212,7 @@ export component DeviceListPage inherits VerticalBox {
             Text {
                 text: "Registered ROVs and other devices on your third-eye account. Refreshing needs internet access, but your active device and its cached settings keep working offshore for Live Stream / capture.";
                 wrap: word-wrap;
-                color: #8f96a3;
+                color: Theme.text-muted;
                 font-size: 11px;
             }
         }
@@ -229,20 +230,20 @@ export component DeviceListPage inherits VerticalBox {
             clicked => { root.open_new_device(); }
         }
     }
-    Text { text: root.devices_status; wrap: word-wrap; color: #8f96a3; vertical-stretch: 0; }
+    Text { text: root.devices_status; wrap: word-wrap; color: Theme.text-muted; vertical-stretch: 0; }
 
     Rectangle {
         vertical-stretch: 1;
         border-width: 1px;
-        border-color: #3f4148;
-        background: #1a1c22;
+        border-color: Theme.border;
+        background: Theme.surface-input;
 
         VerticalBox {
             padding: 0px;
             spacing: 0px;
 
             DeviceGridHeader { vertical-stretch: 0; }
-            Rectangle { height: 1px; background: #3f4148; vertical-stretch: 0; }
+            Rectangle { height: 1px; background: Theme.border; vertical-stretch: 0; }
 
             // Plain Rectangle (not a layout) wrapping the Flickable: a
             // Flickable placed directly inside a VerticalBox as a
@@ -259,7 +260,7 @@ export component DeviceListPage inherits VerticalBox {
                 if root.device_rows.length == 0 : Text {
                     text: "No devices yet. Sign in and click \"Refresh\", or add one with \"+ Add Device\" above.";
                     wrap: word-wrap;
-                    color: #8f96a3;
+                    color: Theme.text-muted;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }

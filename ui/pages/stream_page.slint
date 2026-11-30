@@ -1,4 +1,5 @@
 import { Button, HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
 
 // Full-bleed live stream screen (RTSP video + compact telemetry overlay).
 //
@@ -129,7 +130,7 @@ export component StreamPage inherits Rectangle {
         x: 10px;
         y: 52px;
         border-radius: 8px;
-        background: #0d1a2acc;
+        background: Theme.hud-panel;
         border-width: 1px;
         border-color: root.active_device_name == "" ? #ffaa0066 : #22cc4466;
 
@@ -139,7 +140,7 @@ export component StreamPage inherits Rectangle {
             spacing: 6px;
             Text {
                 text: "DEVICE";
-                color: #8f96a3;
+                color: Theme.hud-label;
                 font-size: 9px;
                 font-weight: 700;
                 vertical-alignment: center;
@@ -149,7 +150,7 @@ export component StreamPage inherits Rectangle {
                 text: root.active_device_name == ""
                     ? "None selected \u{2014} tap to choose"
                     : root.active_device_name;
-                color: root.active_device_name == "" ? #ffaa00 : #ffffff;
+                color: root.active_device_name == "" ? Theme.hud-warn : Theme.hud-text;
                 font-size: 12px;
                 font-weight: 700;
                 overflow: elide;
@@ -175,14 +176,14 @@ export component StreamPage inherits Rectangle {
         x: 10px;
         y: 88px;
         border-radius: 8px;
-        background: recalibrate-ta.pressed ? #0a84ff55 : recalibrate-ta.has-hover ? #0a84ff33 : #0d1a2acc;
+        background: recalibrate-ta.pressed ? #0a84ff55 : recalibrate-ta.has-hover ? #0a84ff33 : Theme.hud-panel;
         border-width: 1px;
         border-color: #0a84ff44;
         animate background { duration: 120ms; }
 
         Text {
             text: "\u{21bb} Recalibrate ROV Network";
-            color: #ffffff;
+            color: Theme.hud-text;
             font-size: 11px;
             font-weight: 700;
             horizontal-alignment: center;
@@ -204,7 +205,7 @@ export component StreamPage inherits Rectangle {
         x: parent.width - self.width - 10px;
         y: 52px;
         border-radius: 12px;
-        background: #0d1a2acc;
+        background: Theme.hud-panel;
         border-width: 1px;
         border-color: #0a84ff44;
 
@@ -214,24 +215,24 @@ export component StreamPage inherits Rectangle {
             Text {
                 text: "STREAM";
                 color: root.stream_is_active
-                    ? (root.has_stream_image ? #22cc44 : #ffaa00)
-                    : #ff4444;
+                    ? (root.has_stream_image ? Theme.hud-ok : Theme.hud-warn)
+                    : Theme.hud-bad;
                 font-size: 12px;
                 font-weight: 700;
             }
             Text {
                 text: "DATA";
                 color: root.has_rov_status
-                    ? #22cc44
-                    : (root.rov_listener_running ? #ffaa00 : #ff4444);
+                    ? Theme.hud-ok
+                    : (root.rov_listener_running ? Theme.hud-warn : Theme.hud-bad);
                 font-size: 12px;
                 font-weight: 700;
             }
             Text {
                 text: "GPS";
                 color: root.nmea_gps_running
-                    ? (root.nmea_has_fix ? #22cc44 : #ffaa00)
-                    : #ff4444;
+                    ? (root.nmea_has_fix ? Theme.hud-ok : Theme.hud-warn)
+                    : Theme.hud-bad;
                 font-size: 12px;
                 font-weight: 700;
             }
@@ -245,7 +246,7 @@ export component StreamPage inherits Rectangle {
         x: parent.width - self.width - 16px;
         y: (parent.height - self.height) / 2;
         border-radius: 10px;
-        background: btn-capture-ta.pressed ? #0a84ffcc : btn-capture-ta.has-hover ? #0a84ff88 : #0d1a2acc;
+        background: btn-capture-ta.pressed ? #0a84ffcc : btn-capture-ta.has-hover ? #0a84ff88 : Theme.hud-panel;
         border-width: 1px;
         border-color: #0a84ff44;
         animate background { duration: 120ms; }
@@ -258,7 +259,7 @@ export component StreamPage inherits Rectangle {
             y: (parent.height - self.height) / 2 + 2px;
             border-radius: 4px;
             border-width: 2px;
-            border-color: #ffffffcc;
+            border-color: Theme.hud-text;
             background: #00000000;
         }
         // Lens circle
@@ -269,7 +270,7 @@ export component StreamPage inherits Rectangle {
             y: (parent.height - self.height) / 2 + 2px;
             border-radius: 7px;
             border-width: 2px;
-            border-color: #ffffffcc;
+            border-color: Theme.hud-text;
             background: #00000000;
         }
         // Viewfinder bump
@@ -279,7 +280,7 @@ export component StreamPage inherits Rectangle {
             x: (parent.width - self.width) / 2 + 2px;
             y: (parent.height - self.height) / 2 - 4px;
             border-radius: 2px;
-            background: #ffffffcc;
+            background: Theme.hud-text;
         }
         // Flash dot
         Rectangle {
@@ -288,7 +289,7 @@ export component StreamPage inherits Rectangle {
             x: (parent.width - self.width) / 2 + 26px;
             y: (parent.height - self.height) / 2;
             border-radius: 2px;
-            background: #ffffffaa;
+            background: Theme.hud-label;
         }
         btn-capture-ta := TouchArea {
             clicked => {
@@ -302,7 +303,7 @@ export component StreamPage inherits Rectangle {
         width: parent.width;
         height: 80px;
         y: parent.height - self.height;
-        background: #0d1a2add;
+        background: Theme.hud-panel-strong;
 
         HorizontalBox {
             padding-left: 16px;
@@ -316,12 +317,12 @@ export component StreamPage inherits Rectangle {
                 spacing: 2px;
                 Text {
                     text: "DEPTH";
-                    color: #8f96a3;
+                    color: Theme.hud-label;
                     font-size: 10px;
                 }
                 Text {
                     text: root.rov_depth_short;
-                    color: #ffffff;
+                    color: Theme.hud-text;
                     font-size: 22px;
                 }
             }
@@ -331,12 +332,12 @@ export component StreamPage inherits Rectangle {
                 spacing: 2px;
                 Text {
                     text: "TEMP";
-                    color: #8f96a3;
+                    color: Theme.hud-label;
                     font-size: 10px;
                 }
                 Text {
                     text: root.rov_temp_short;
-                    color: #aaccff;
+                    color: Theme.hud-highlight;
                     font-size: 22px;
                 }
             }
@@ -346,12 +347,12 @@ export component StreamPage inherits Rectangle {
                 spacing: 2px;
                 Text {
                     text: "HDG";
-                    color: #8f96a3;
+                    color: Theme.hud-label;
                     font-size: 10px;
                 }
                 Text {
                     text: root.rov_heading_short;
-                    color: #ffffff;
+                    color: Theme.hud-text;
                     font-size: 22px;
                 }
             }
@@ -361,12 +362,12 @@ export component StreamPage inherits Rectangle {
                 spacing: 2px;
                 Text {
                     text: "ATT";
-                    color: #8f96a3;
+                    color: Theme.hud-label;
                     font-size: 10px;
                 }
                 Text {
                     text: root.rov_attitude_short;
-                    color: #ffffff;
+                    color: Theme.hud-text;
                     font-size: 16px;
                 }
             }
@@ -376,12 +377,12 @@ export component StreamPage inherits Rectangle {
                 spacing: 2px;
                 Text {
                     text: "POS";
-                    color: #8f96a3;
+                    color: Theme.hud-label;
                     font-size: 10px;
                 }
                 Text {
                     text: root.rov_coords_short;
-                    color: #ffffff;
+                    color: Theme.hud-text;
                     font-size: 16px;
                 }
             }
@@ -391,12 +392,12 @@ export component StreamPage inherits Rectangle {
                 spacing: 2px;
                 Text {
                     text: "BAT";
-                    color: #8f96a3;
+                    color: Theme.hud-label;
                     font-size: 10px;
                 }
                 Text {
                     text: root.rov_battery_short;
-                    color: #ffffff;
+                    color: Theme.hud-text;
                     font-size: 16px;
                 }
             }
@@ -418,7 +419,7 @@ export component StreamPage inherits Rectangle {
             height: dialog-content.preferred-height + 40px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            background: #1b1f27;
+            background: Theme.hud-panel-strong;
             border-radius: 12px;
             border-width: 1px;
             border-color: #0a84ff66;
@@ -429,31 +430,31 @@ export component StreamPage inherits Rectangle {
 
                 Text {
                     text: "Set an address for the USB adapter";
-                    color: #ffffff;
+                    color: Theme.hud-text;
                     font-size: 18px;
                     font-weight: 700;
                     wrap: word-wrap;
                 }
                 Text {
                     text: "The ROV is connected by cable, but this computer has no address on its network yet. Do this once; the app notices the address by itself.";
-                    color: #c5cad3;
+                    color: Theme.hud-label;
                     font-size: 13px;
                     wrap: word-wrap;
                 }
                 Text {
                     text: root.address_setup_steps;
-                    color: #ffffff;
+                    color: Theme.hud-text;
                     font-size: 13px;
                     wrap: word-wrap;
                 }
                 Text {
                     text: "Or run this command in a terminal (select it and press Ctrl+C / Cmd+C):";
-                    color: #8f96a3;
+                    color: Theme.hud-label;
                     font-size: 12px;
                     wrap: word-wrap;
                 }
                 Rectangle {
-                    background: #0f1218;
+                    background: Theme.surface-sunken;
                     border-radius: 6px;
                     height: command-text.preferred-height + 16px;
 
@@ -464,7 +465,7 @@ export component StreamPage inherits Rectangle {
                         text: root.address_setup_command;
                         read-only: true;
                         wrap: word-wrap;
-                        color: #7ee787;
+                        color: Theme.hud-ok;
                         font-size: 13px;
                         selection-background-color: #0a84ff88;
                     }

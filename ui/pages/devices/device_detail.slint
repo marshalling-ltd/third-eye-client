@@ -1,4 +1,5 @@
 import { Button, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
 
 // Dedicated create/edit page for a single device. Selecting a row, or
 // "+ Add Device", in DeviceListPage navigates here instead of showing an
@@ -75,25 +76,25 @@ export component DeviceDetailPage inherits VerticalBox {
                 font-size: 24px;
             }
 
-            Text { text: "Name:"; color: #8f96a3; font-size: 12px; }
+            Text { text: "Name:"; color: Theme.text-muted; font-size: 12px; }
             LineEdit {
                 text: root.name_draft;
                 placeholder-text: "e.g. Lumbarda";
                 edited(text) => { root.name_changed(text); }
             }
 
-            if !root.is_new : Rectangle { height: 1px; background: #3f4148; }
-            if !root.is_new : Text { text: "Category: " + root.device_category; color: #c7ccd6; }
-            if !root.is_new : Text { text: "Type: " + root.device_type; color: #c7ccd6; }
-            if !root.is_new : Text { text: "Created: " + root.device_created_text; color: #8f96a3; font-size: 11px; }
-            if !root.is_new : Text { text: "Updated: " + root.device_updated_text; color: #8f96a3; font-size: 11px; }
+            if !root.is_new : Rectangle { height: 1px; background: Theme.border; }
+            if !root.is_new : Text { text: "Category: " + root.device_category; color: Theme.text-secondary; }
+            if !root.is_new : Text { text: "Type: " + root.device_type; color: Theme.text-secondary; }
+            if !root.is_new : Text { text: "Created: " + root.device_created_text; color: Theme.text-muted; font-size: 11px; }
+            if !root.is_new : Text { text: "Updated: " + root.device_updated_text; color: Theme.text-muted; font-size: 11px; }
 
-            Rectangle { height: 1px; background: #3f4148; }
+            Rectangle { height: 1px; background: Theme.border; }
             Text { text: "Configuration (ChasingM2S)"; font-size: 18px; }
             Text {
                 text: "Used for RTSP/ROV HTTP/telemetry when this device is active. Persisted to the server and cached locally so it keeps working offshore.";
                 wrap: word-wrap;
-                color: #8f96a3;
+                color: Theme.text-muted;
                 font-size: 11px;
             }
 
@@ -102,13 +103,13 @@ export component DeviceDetailPage inherits VerticalBox {
                 VerticalBox {
                     horizontal-stretch: 2;
                     spacing: 2px;
-                    Text { text: "ROV host/IP (network.host):"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "ROV host/IP (network.host):"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_host; placeholder-text: "e.g. 192.168.1.88"; }
                 }
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "HTTP API port (optional):"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "HTTP API port (optional):"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_http_port; placeholder-text: "default: 80"; }
                 }
             }
@@ -118,13 +119,13 @@ export component DeviceDetailPage inherits VerticalBox {
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "RTSP username:"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "RTSP username:"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_rtsp_username; }
                 }
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "RTSP password:"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "RTSP password:"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_rtsp_password; input-type: password; }
                 }
             }
@@ -133,19 +134,19 @@ export component DeviceDetailPage inherits VerticalBox {
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "RTSP port:"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "RTSP port:"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_rtsp_port; placeholder-text: "8554"; }
                 }
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "RTSP transport (tcp/udp):"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "RTSP transport (tcp/udp):"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_rtsp_transport; }
                 }
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "RTSP reconnect backoff (ms):"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "RTSP reconnect backoff (ms):"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_rtsp_reconnect_backoff_ms; }
                 }
             }
@@ -154,20 +155,20 @@ export component DeviceDetailPage inherits VerticalBox {
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "Camera channel (optional):"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "Camera channel (optional):"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_rtsp_channel; placeholder-text: "optional"; }
                 }
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "Stream profile (optional, 0=main, 1=sub):"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "Stream profile (optional, 0=main, 1=sub):"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_rtsp_profile; placeholder-text: "optional"; }
                 }
             }
             Text {
                 text: "When set, the RTSP path is built as \"/stream/{channel}/{profile}\". Leave blank to use the RTSP URL's path unchanged.";
                 wrap: word-wrap;
-                color: #8f96a3;
+                color: Theme.text-muted;
                 font-size: 11px;
             }
 
@@ -176,19 +177,19 @@ export component DeviceDetailPage inherits VerticalBox {
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "Telemetry UDP port:"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "Telemetry UDP port:"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_udp_port; }
                 }
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "UDP expected packet id:"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "UDP expected packet id:"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_udp_expected_id; }
                 }
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "UDP expected packet type:"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "UDP expected packet type:"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_udp_expected_type; }
                 }
             }
@@ -198,13 +199,13 @@ export component DeviceDetailPage inherits VerticalBox {
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "HTTP connect timeout (ms):"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "HTTP connect timeout (ms):"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_http_connect_timeout_ms; }
                 }
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "HTTP request timeout (ms):"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "HTTP request timeout (ms):"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_http_request_timeout_ms; }
                 }
             }
@@ -213,18 +214,18 @@ export component DeviceDetailPage inherits VerticalBox {
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "Capture burst count:"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "Capture burst count:"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_capture_burst; }
                 }
                 VerticalBox {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Text { text: "Capture format (JPEG/PNG):"; color: #8f96a3; font-size: 12px; }
+                    Text { text: "Capture format (JPEG/PNG):"; color: Theme.text-muted; font-size: 12px; }
                     LineEdit { text <=> root.cfg_capture_format; }
                 }
             }
 
-            Rectangle { height: 1px; background: #3f4148; }
+            Rectangle { height: 1px; background: Theme.border; }
 
             if root.is_new : Button {
                 text: "Create Device";
@@ -242,7 +243,7 @@ export component DeviceDetailPage inherits VerticalBox {
             if !root.is_new && root.device_active : Text {
                 text: "\u{2713} This is your active device. Its cached RTSP/ROV settings are used by Map and Live Stream, including offshore with no internet access.";
                 wrap: word-wrap;
-                color: #22cc44;
+                color: Theme.success;
                 font-size: 11px;
             }
             if !root.is_new && !root.device_active : Button {
@@ -257,7 +258,7 @@ export component DeviceDetailPage inherits VerticalBox {
                 clicked => { root.go_live(root.device_id); }
             }
 
-            if !root.is_new : Rectangle { height: 1px; background: #3f4148; }
+            if !root.is_new : Rectangle { height: 1px; background: Theme.border; }
             if !root.is_new : Button {
                 text: "Delete Device";
                 enabled: !root.device_action_in_progress;

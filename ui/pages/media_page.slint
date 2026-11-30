@@ -1,4 +1,5 @@
 import { Button, HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
 
 export struct MediaRow {
     media_id: string,
@@ -86,8 +87,8 @@ export component MediaPage inherits VerticalBox {
             horizontal-stretch: 0;
             vertical-stretch: 1;
             border-width: 1px;
-            border-color: #3f4148;
-            background: #1a1c22;
+            border-color: Theme.border;
+            background: Theme.surface-input;
 
             // Flickable (rather than ScrollView) gives proper
             // touch-drag scrolling on Windows: a short tap still
@@ -100,15 +101,15 @@ export component MediaPage inherits VerticalBox {
                     if root.media_rows.length == 0 : Text {
                         text: "No media recorded yet. Click \"Refresh from ROV\" to populate the list.";
                         wrap: word-wrap;
-                        color: #8f96a3;
+                        color: Theme.text-muted;
                     }
                     for row in root.media_rows : Rectangle {
                         height: row.has_thumbnail ? 100px : 52px;
                         border-radius: 6px;
                         border-width: row.selected ? 2px : 1px;
-                        border-color: row.selected ? #0a84ff : #2b2d34;
+                        border-color: row.selected ? Theme.accent : Theme.border-subtle;
                         background: row.selected ? #0a84ff22 :
-                            (row.deleted_on_rov ? #30181888 : #262931);
+                            (row.deleted_on_rov ? Theme.danger-soft : Theme.surface-raised);
                         HorizontalBox {
                             padding: 4px;
                             spacing: 8px;
@@ -116,7 +117,7 @@ export component MediaPage inherits VerticalBox {
                                 width: 88px;
                                 border-radius: 4px;
                                 clip: true;
-                                background: #111318;
+                                background: Theme.surface-sunken;
                                 Image {
                                     width: parent.width;
                                     height: parent.height;
@@ -134,17 +135,17 @@ export component MediaPage inherits VerticalBox {
                                 if row.captured_at_text != "" : Text {
                                     text: row.captured_at_text;
                                     font-size: 10px;
-                                    color: #8f96a3;
+                                    color: Theme.text-muted;
                                 }
                                 if row.captured_at_text == "" : Text {
                                     text: row.seen_text;
                                     font-size: 10px;
-                                    color: #666666;
+                                    color: Theme.text-faint;
                                 }
                                 Text {
                                     text: row.size_text + " \u{2022} " + row.state_text;
                                     font-size: 11px;
-                                    color: #8f96a3;
+                                    color: Theme.text-muted;
                                     overflow: elide;
                                 }
                             }
@@ -164,12 +165,12 @@ export component MediaPage inherits VerticalBox {
             horizontal-stretch: 1;
             vertical-stretch: 1;
             border-width: 1px;
-            border-color: #3f4148;
-            background: #111318;
+            border-color: Theme.border;
+            background: Theme.surface-sunken;
 
             if root.media_selected_name == "" : Text {
                 text: "Select a media entry on the left to see its metadata.";
-                color: #8f96a3;
+                color: Theme.text-muted;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -203,7 +204,7 @@ export component MediaPage inherits VerticalBox {
 
                 // ---- Bottom section: name + telemetry + buttons ----
                 Rectangle {
-                    background: #1a1c22;
+                    background: Theme.surface-input;
                     vertical-stretch: 0;
 
                     VerticalBox {
@@ -214,13 +215,13 @@ export component MediaPage inherits VerticalBox {
                         Text {
                             text: root.media_selected_name;
                             font-size: 15px;
-                            color: #ffffff;
+                            color: Theme.text-primary;
                             overflow: elide;
                         }
                         Text {
                             text: root.media_capture_datetime != "" ? root.media_capture_datetime + " \u{2022} " + root.media_info_subtitle : root.media_info_subtitle;
                             font-size: 11px;
-                            color: #8f96a3;
+                            color: Theme.text-muted;
                             overflow: elide;
                         }
 
@@ -228,7 +229,7 @@ export component MediaPage inherits VerticalBox {
                         if root.media_selected_has_capture_meta : Rectangle {
                             height: 56px;
                             border-radius: 8px;
-                            background: #0d1a2acc;
+                            background: Theme.hud-panel;
                             border-width: 1px;
                             border-color: #0a84ff22;
 
@@ -240,28 +241,28 @@ export component MediaPage inherits VerticalBox {
                                 spacing: 14px;
 
                                 VerticalBox { spacing: 1px;
-                                    Text { text: "DEPTH"; color: #8f96a3; font-size: 9px; }
-                                    Text { text: root.media_capture_depth; color: #ffffff; font-size: 15px; }
+                                    Text { text: "DEPTH"; color: Theme.hud-label; font-size: 9px; }
+                                    Text { text: root.media_capture_depth; color: Theme.hud-text; font-size: 15px; }
                                 }
                                 VerticalBox { spacing: 1px;
-                                    Text { text: "TEMP"; color: #8f96a3; font-size: 9px; }
-                                    Text { text: root.media_capture_temp; color: #aaccff; font-size: 15px; }
+                                    Text { text: "TEMP"; color: Theme.hud-label; font-size: 9px; }
+                                    Text { text: root.media_capture_temp; color: Theme.hud-highlight; font-size: 15px; }
                                 }
                                 VerticalBox { spacing: 1px;
-                                    Text { text: "HDG"; color: #8f96a3; font-size: 9px; }
-                                    Text { text: root.media_capture_heading; color: #ffffff; font-size: 15px; }
+                                    Text { text: "HDG"; color: Theme.hud-label; font-size: 9px; }
+                                    Text { text: root.media_capture_heading; color: Theme.hud-text; font-size: 15px; }
                                 }
                                 VerticalBox { spacing: 1px;
-                                    Text { text: "ATT"; color: #8f96a3; font-size: 9px; }
-                                    Text { text: root.media_capture_attitude; color: #ffffff; font-size: 12px; }
+                                    Text { text: "ATT"; color: Theme.hud-label; font-size: 9px; }
+                                    Text { text: root.media_capture_attitude; color: Theme.hud-text; font-size: 12px; }
                                 }
                                 VerticalBox { spacing: 1px;
-                                    Text { text: "POS"; color: #8f96a3; font-size: 9px; }
-                                    Text { text: root.media_capture_coords; color: #ffffff; font-size: 12px; }
+                                    Text { text: "POS"; color: Theme.hud-label; font-size: 9px; }
+                                    Text { text: root.media_capture_coords; color: Theme.hud-text; font-size: 12px; }
                                 }
                                 VerticalBox { spacing: 1px;
-                                    Text { text: "BAT"; color: #8f96a3; font-size: 9px; }
-                                    Text { text: root.media_capture_battery; color: #ffffff; font-size: 12px; }
+                                    Text { text: "BAT"; color: Theme.hud-label; font-size: 9px; }
+                                    Text { text: root.media_capture_battery; color: Theme.hud-text; font-size: 12px; }
                                 }
                             }
                         }
@@ -269,7 +270,7 @@ export component MediaPage inherits VerticalBox {
                         if !root.media_selected_has_capture_meta : Text {
                             text: "No capture telemetry attached.";
                             font-size: 11px;
-                            color: #555555;
+                            color: Theme.text-disabled;
                         }
 
                         // Action buttons

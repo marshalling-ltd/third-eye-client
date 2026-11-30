@@ -954,6 +954,21 @@ const BT_CLOSE_SETTLE: Duration = Duration::from_millis(500);
 /// unreachable (e.g. powered off or out of range).
 const BT_RECONNECT_DELAY_SECS: u32 = 5;
 
+/// Waits used by the serial worker's reconnect logic. Injected so tests can
+/// exercise the retry paths without sleeping for real-world durations.
+#[derive(Clone, Copy)]
+struct SerialRetryDelays {
+    open_retry: Duration,
+    close_settle: Duration,
+    reconnect: Duration,
+}
+
+const SERIAL_RETRY_DELAYS: SerialRetryDelays = SerialRetryDelays {
+    open_retry: BT_OPEN_RETRY_DELAY,
+    close_settle: BT_CLOSE_SETTLE,
+    reconnect: Duration::from_secs(BT_RECONNECT_DELAY_SECS as u64),
+};
+
 /// Minimum change in degrees before we send a new Fix event (~0.1 m).
 const DEDUP_THRESHOLD: f64 = 0.000_001;
 
@@ -1176,9 +1191,15 @@ fn nmea_serial_worker(
     tx: mpsc::Sender<NmeaGpsEvent>,
     protocol: GpsProtocol,
 ) {
-    nmea_serial_worker_with(&port_path, baud_rate, &stop, &tx, protocol, |path, baud| {
-        open_nmea_link(path, baud, &stop)
-    });
+    nmea_serial_worker_with(
+        &port_path,
+        baud_rate,
+        &stop,
+        &tx,
+        protocol,
+        SERIAL_RETRY_DELAYS,
+        |path, baud| open_nmea_link(path, baud, &stop),
+    );
 }
 
 /// Body of [`nmea_serial_worker`] with the link opener injected, so tests can
@@ -1189,6 +1210,7 @@ fn nmea_serial_worker_with(
     stop: &AtomicBool,
     tx: &mpsc::Sender<NmeaGpsEvent>,
     protocol: GpsProtocol,
+    delays: SerialRetryDelays,
     open: impl Fn(&str, u32) -> Result<Box<dyn Read + Send>, String>,
 ) {
     let mut last_sent: Option<(f64, f64)> = None;
@@ -1216,7 +1238,7 @@ fn nmea_serial_worker_with(
                                 "Could not open {port_path}: {last_err}. Retrying ({}/{BT_OPEN_RETRIES})...",
                                 attempt + 1
                             )));
-                            thread::sleep(BT_OPEN_RETRY_DELAY);
+                            thread::sleep(delays.open_retry);
                         }
                     }
                 }
@@ -1226,14 +1248,20 @@ fn nmea_serial_worker_with(
             } else {
                 let _ = tx.send(NmeaGpsEvent::Status(format!(
                     "Cannot open {port_path}: {last_err}. \
-                     Retrying in {BT_RECONNECT_DELAY_SECS}s..."
+                     Retrying in {}s...",
+                    delays.reconnect.as_secs()
                 )));
-                for _ in 0..(BT_RECONNECT_DELAY_SECS * 5) {
+                let retry_at = Instant::now() + delays.reconnect;
+                loop {
                     if stop.load(Ordering::Relaxed) {
                         let _ = tx.send(NmeaGpsEvent::Ended);
                         return;
                     }
-                    thread::sleep(Duration::from_millis(200));
+                    let left = retry_at.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    thread::sleep(left.min(Duration::from_millis(200)));
                 }
                 continue;
             }
@@ -1256,7 +1284,7 @@ fn nmea_serial_worker_with(
         }
 
         drop(reader);
-        thread::sleep(BT_CLOSE_SETTLE);
+        thread::sleep(delays.close_settle);
     }
 
     let _ = tx.send(NmeaGpsEvent::Ended);
@@ -2236,8 +2264,11 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         let mut stream = stream.expect("listener should accept a connection");
+        // A junk line first: the worker must skip it and keep reading.
         stream
-            .write_all(b"$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,47.0,M,,*47\n")
+            .write_all(
+                b"not nmea\n$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,47.0,M,,*47\n",
+            )
             .unwrap();
         stream.flush().unwrap();
 
@@ -2266,13 +2297,12 @@ mod tests {
 
         // Stand in for the phone's NMEA server: accept once, stream a sentence.
         let handle = thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let _ = stream.write_all(
-                    b"$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A\n",
-                );
-                let _ = stream.flush();
-                thread::sleep(Duration::from_millis(300));
-            }
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.write_all(
+                b"$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A\n",
+            );
+            let _ = stream.flush();
+            thread::sleep(Duration::from_millis(300));
         });
 
         let mut state = NmeaGpsState::default();
@@ -2299,6 +2329,13 @@ mod tests {
         let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
         drop(stream);
     }
+
+    /// Retry waits short enough that serial-worker tests finish in milliseconds.
+    const FAST_RETRY_DELAYS: SerialRetryDelays = SerialRetryDelays {
+        open_retry: Duration::from_millis(1),
+        close_settle: Duration::from_millis(1),
+        reconnect: Duration::from_millis(20),
+    };
 
     fn wait_for_status(rx: &mpsc::Receiver<NmeaGpsEvent>, needle: &str) -> bool {
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -2347,7 +2384,44 @@ mod tests {
             thread::spawn(move || nmea_tcp_client_worker(addr, stop, tx, GpsProtocol::Nmea))
         };
         assert!(wait_for_status(&rx, "Cannot reach GPS server"));
+        // A second report means the worker waited out the 3s back-off and retried.
+        assert!(wait_for_status(&rx, "Cannot reach GPS server"));
         stop.store(true, Ordering::Relaxed);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn tcp_client_worker_resolves_a_host_name_and_skips_junk_lines() {
+        use std::io::Write;
+        use std::net::{TcpListener, ToSocketAddrs};
+
+        // Bind where the worker will connect: the first address `localhost`
+        // resolves to (IPv4 or IPv6, depending on the host).
+        let first = ("localhost", 0).to_socket_addrs().unwrap().next().unwrap();
+        let listener = TcpListener::bind(first).unwrap();
+        // A host name, not an IP literal, takes the ToSocketAddrs fallback.
+        let addr = format!("localhost:{}", listener.local_addr().unwrap().port());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || nmea_tcp_client_worker(addr, stop, tx, GpsProtocol::Nmea))
+        };
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.write_all(
+            b"not nmea\n\
+              $GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A\n",
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let got_fix = std::iter::from_fn(|| {
+            let left = deadline.checked_duration_since(Instant::now())?;
+            rx.recv_timeout(left).ok()
+        })
+        .any(|event| matches!(event, NmeaGpsEvent::Fix { .. }));
+        assert!(got_fix);
+        stop.store(true, Ordering::Relaxed);
+        drop(peer);
         worker.join().unwrap();
     }
 
@@ -2371,6 +2445,246 @@ mod tests {
         worker.join().unwrap();
     }
 
+    const GGA_LINE: &[u8] = b"$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,47.0,M,,*47\n";
+
+    fn wait_for_fix(rx: &mpsc::Receiver<NmeaGpsEvent>) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        std::iter::from_fn(|| {
+            let left = deadline.checked_duration_since(Instant::now())?;
+            rx.recv_timeout(left).ok()
+        })
+        .any(|event| matches!(event, NmeaGpsEvent::Fix { .. }))
+    }
+
+    #[test]
+    fn tcp_server_worker_reports_a_failed_bind() {
+        let (tx, rx) = mpsc::channel();
+        // An out-of-range port fails to resolve without any DNS lookup.
+        nmea_tcp_worker(
+            "127.0.0.1:99999".to_string(),
+            Arc::new(AtomicBool::new(false)),
+            tx,
+            GpsProtocol::Nmea,
+        );
+        let events: Vec<NmeaGpsEvent> = rx.try_iter().collect();
+        assert!(matches!(
+            events.first(),
+            Some(NmeaGpsEvent::Error(text)) if text.contains("Failed to listen on 127.0.0.1:99999")
+        ));
+        assert!(matches!(events.last(), Some(NmeaGpsEvent::Ended)));
+    }
+
+    #[test]
+    fn tcp_server_worker_outlasts_read_timeouts_and_exits_when_receiver_drops() {
+        use std::io::Write;
+        use std::net::{TcpListener, TcpStream};
+
+        let addr = {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().to_string()
+        };
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let addr = addr.clone();
+            let stop = Arc::new(AtomicBool::new(false));
+            thread::spawn(move || nmea_tcp_worker(addr, stop, tx, GpsProtocol::Nmea))
+        };
+        assert!(wait_for_status(&rx, "Listening for GPS"));
+        let mut gps = TcpStream::connect(&addr).unwrap();
+        assert!(wait_for_status(&rx, "GPS connected from"));
+        // Stay silent past the read timeout; the worker must keep the link.
+        thread::sleep(TCP_READ_TIMEOUT + Duration::from_millis(500));
+        // With nobody listening for fixes, the worker exits on its own.
+        drop(rx);
+        gps.write_all(GGA_LINE).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn tcp_client_worker_outlasts_read_timeouts_and_stops_mid_stream() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || nmea_tcp_client_worker(addr, stop, tx, GpsProtocol::Nmea))
+        };
+        let (mut peer, _) = listener.accept().unwrap();
+        assert!(wait_for_status(&rx, "Connected to GPS server"));
+        thread::sleep(TCP_READ_TIMEOUT + Duration::from_millis(500));
+        peer.write_all(GGA_LINE).unwrap();
+        assert!(wait_for_fix(&rx), "link must survive the read timeout");
+        // The next line after a stop request ends the read loop.
+        stop.store(true, Ordering::Relaxed);
+        peer.write_all(b"$GPTXT,01,01,02,ignored*00\n").unwrap();
+        worker.join().unwrap();
+        assert!(rx.try_iter().any(|e| matches!(e, NmeaGpsEvent::Ended)));
+    }
+
+    #[test]
+    fn tcp_client_worker_exits_when_receiver_drops() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let stop = Arc::new(AtomicBool::new(false));
+            thread::spawn(move || nmea_tcp_client_worker(addr, stop, tx, GpsProtocol::Nmea))
+        };
+        let (mut peer, _) = listener.accept().unwrap();
+        assert!(wait_for_status(&rx, "Connected to GPS server"));
+        drop(rx);
+        peer.write_all(GGA_LINE).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn start_with_blank_host_listens_on_all_interfaces() {
+        let mut state = NmeaGpsState::default();
+        let status = state.start("  ", 0, GpsProtocol::Nmea).unwrap();
+        assert!(status.contains("0.0.0.0:0"), "{status}");
+        state.stop();
+        assert!(!state.is_running());
+    }
+
+    #[test]
+    fn stop_without_a_worker_keeps_the_status() {
+        let mut state = NmeaGpsState::default();
+        let before = state.status_text().to_owned();
+        state.stop();
+        assert_eq!(state.status_text(), before);
+    }
+
+    #[test]
+    fn taip_rejects_out_of_range_latitude_and_unsigned_coordinates() {
+        assert!(parse_taip_location(">RPV15714+9539438-1220384601512612<").is_none());
+        assert!(parse_taip_coordinate("x3739438", 2).is_none());
+    }
+
+    /// A link whose every read fails with a connection reset.
+    struct BrokenLink;
+
+    impl Read for BrokenLink {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::ConnectionReset.into())
+        }
+    }
+
+    /// A link that times out once, then yields `data`.
+    struct TimeoutOnce {
+        timed_out: bool,
+        data: std::io::Cursor<Vec<u8>>,
+    }
+
+    impl Read for TimeoutOnce {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if !self.timed_out {
+                self.timed_out = true;
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            self.data.read(buf)
+        }
+    }
+
+    #[test]
+    fn serial_worker_backs_off_after_every_open_attempt_fails() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let worker = {
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                nmea_serial_worker_with(
+                    "gps",
+                    9600,
+                    &stop,
+                    &tx,
+                    GpsProtocol::Nmea,
+                    FAST_RETRY_DELAYS,
+                    |_, _| Err("device unreachable".to_string()),
+                );
+            })
+        };
+        assert!(wait_for_status(&rx, "Cannot open gps: device unreachable"));
+        // A second report means the worker waited out the back-off and retried.
+        assert!(wait_for_status(&rx, "Cannot open gps: device unreachable"));
+        stop.store(true, Ordering::Relaxed);
+        worker.join().unwrap();
+        assert!(rx.try_iter().any(|e| matches!(e, NmeaGpsEvent::Ended)));
+    }
+
+    #[test]
+    fn serial_worker_reports_a_link_error_then_reconnects() {
+        use std::sync::atomic::AtomicUsize;
+
+        let stop = AtomicBool::new(false);
+        let (tx, rx) = mpsc::channel();
+        let opens = AtomicUsize::new(0);
+        nmea_serial_worker_with(
+            "gps",
+            9600,
+            &stop,
+            &tx,
+            GpsProtocol::Nmea,
+            FAST_RETRY_DELAYS,
+            |_, _| {
+                let link: Box<dyn Read + Send> = if opens.fetch_add(1, Ordering::Relaxed) == 0 {
+                    Box::new(BrokenLink)
+                } else {
+                    stop.store(true, Ordering::Relaxed);
+                    Box::new(std::io::Cursor::new(Vec::new()))
+                };
+                Ok(link)
+            },
+        );
+        assert_eq!(opens.load(Ordering::Relaxed), 2, "must reconnect once");
+        assert!(rx.try_iter().any(
+            |e| matches!(e, NmeaGpsEvent::Status(s) if s.contains("Bluetooth GPS disconnected"))
+        ));
+    }
+
+    #[test]
+    fn pump_keeps_reading_after_a_timeout() {
+        let mut reader = std::io::BufReader::new(TimeoutOnce {
+            timed_out: false,
+            data: std::io::Cursor::new(GGA_LINE.to_vec()),
+        });
+        let stop = AtomicBool::new(false);
+        let (tx, rx) = mpsc::channel();
+        let exit = pump_nmea_lines(
+            &mut reader,
+            &stop,
+            &tx,
+            GpsProtocol::Nmea,
+            &mut None,
+            &mut quiet_watch(),
+        );
+        assert!(matches!(exit, ReadLoopExit::Disconnected));
+        assert!(rx.try_iter().any(|e| matches!(e, NmeaGpsEvent::Fix { .. })));
+    }
+
+    #[test]
+    fn pump_stops_when_the_receiver_is_gone() {
+        let mut reader = std::io::Cursor::new(GGA_LINE.to_vec());
+        let stop = AtomicBool::new(false);
+        let (tx, rx) = mpsc::channel();
+        drop(rx);
+        let exit = pump_nmea_lines(
+            &mut reader,
+            &stop,
+            &tx,
+            GpsProtocol::Nmea,
+            &mut None,
+            &mut quiet_watch(),
+        );
+        assert!(matches!(exit, ReadLoopExit::Stopped));
+    }
+
     // ---- pump_nmea_lines (serial read-loop seam) --------------------------
 
     #[test]
@@ -2390,11 +2704,12 @@ mod tests {
             &mut quiet_watch(),
         );
         assert!(matches!(exit, ReadLoopExit::Disconnected));
-        let NmeaGpsEvent::Fix { lat, lon } = rx.try_recv().expect("a fix event") else {
-            panic!("expected a Fix event");
-        };
-        assert!((lat - 48.1173).abs() < 0.01, "lat={lat}");
-        assert!((lon - 11.516_667).abs() < 0.01, "lon={lon}");
+        let event = rx.try_recv().expect("a fix event");
+        assert!(matches!(
+            event,
+            NmeaGpsEvent::Fix { lat, lon }
+                if (lat - 48.1173).abs() < 0.01 && (lon - 11.516_667).abs() < 0.01
+        ));
         assert!(last_sent.is_some());
     }
 
@@ -2561,9 +2876,15 @@ mod tests {
         let worker = {
             let stop = Arc::clone(&stop);
             thread::spawn(move || {
-                nmea_serial_worker_with("gps", 9600, &stop, &tx, GpsProtocol::Nmea, |_, _| {
-                    Err("device unreachable".to_string())
-                });
+                nmea_serial_worker_with(
+                    "gps",
+                    9600,
+                    &stop,
+                    &tx,
+                    GpsProtocol::Nmea,
+                    FAST_RETRY_DELAYS,
+                    |_, _| Err("device unreachable".to_string()),
+                );
             })
         };
         let first = rx
@@ -2591,17 +2912,25 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let opens = AtomicUsize::new(0);
         let sentence = b"$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,47.0,M,,*47\n";
-        nmea_serial_worker_with("gps", 9600, &stop, &tx, GpsProtocol::Nmea, |_, _| {
-            let link: Box<dyn Read + Send> = if opens.fetch_add(1, Ordering::Relaxed) == 0 {
-                // First link: one fix, then the device goes away (EOF).
-                Box::new(Cursor::new(sentence.to_vec()))
-            } else {
-                // The worker reconnects; ask it to stop on the second link.
-                stop.store(true, Ordering::Relaxed);
-                Box::new(Cursor::new(Vec::new()))
-            };
-            Ok(link)
-        });
+        nmea_serial_worker_with(
+            "gps",
+            9600,
+            &stop,
+            &tx,
+            GpsProtocol::Nmea,
+            FAST_RETRY_DELAYS,
+            |_, _| {
+                let link: Box<dyn Read + Send> = if opens.fetch_add(1, Ordering::Relaxed) == 0 {
+                    // First link: one fix, then the device goes away (EOF).
+                    Box::new(Cursor::new(sentence.to_vec()))
+                } else {
+                    // The worker reconnects; ask it to stop on the second link.
+                    stop.store(true, Ordering::Relaxed);
+                    Box::new(Cursor::new(Vec::new()))
+                };
+                Ok(link)
+            },
+        );
 
         assert_eq!(opens.load(Ordering::Relaxed), 2, "must reconnect once");
         let events: Vec<NmeaGpsEvent> = rx.try_iter().collect();

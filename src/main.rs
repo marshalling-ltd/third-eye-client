@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use map::{
     DEFAULT_OSM_TILE_USER_AGENT, DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM, MapState, MapTilesState,
-    RgbaFrame, ViewportAnimation, compute_scale_bar, ease_out_cubic, haversine_m,
+    RgbaFrame, TileStyle, ViewportAnimation, compute_scale_bar, ease_out_cubic, haversine_m,
     rgba_frame_to_slint_image,
 };
 #[cfg(target_os = "macos")]
@@ -973,6 +973,17 @@ impl ThirdEyeState {
     fn request_visible_map_tiles(&mut self) {
         self.map_tiles
             .request_visible_tiles(self.map.zoom, &self.config.osm_tile_user_agent);
+    }
+
+    /// Follows the Appearance setting: navy tiles in dark, plain OSM in light.
+    fn set_map_tile_style(&mut self, light: bool) {
+        let style = if light {
+            TileStyle::Light
+        } else {
+            TileStyle::Dark
+        };
+        self.map_tiles.set_style(style);
+        self.request_visible_map_tiles();
     }
 
     /// Returns `true` if the visible size actually changed (and tiles were
@@ -4512,6 +4523,26 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
         state.config.nmea_gps_protocol = protocol.to_string();
         persist_config(&state, &store_for_set_nmea_protocol);
         ui.set_nmea_gps_protocol(protocol);
+    });
+
+    // Appearance lives under its own key and is saved the moment it changes,
+    // outside the ROV/GPS config save flow.
+    let saved_theme = store.config().get(config_keys::THEME).ok().flatten();
+    let saved_light = saved_theme.as_deref() == Some("light");
+    ui.set_light_theme(saved_light);
+    if let Ok(mut state) = state.try_borrow_mut() {
+        state.set_map_tile_style(saved_light);
+    }
+    let store_for_theme = Rc::clone(&store);
+    let state_for_theme = Rc::clone(&state);
+    ui.on_set_light_theme(move |light| {
+        if let Ok(mut state) = state_for_theme.try_borrow_mut() {
+            state.set_map_tile_style(light);
+        }
+        let value = if light { "light" } else { "dark" };
+        if let Err(err) = store_for_theme.config().set(config_keys::THEME, value) {
+            eprintln!("failed to persist theme: {err:#}");
+        }
     });
 
     let ui_weak = ui.as_weak();

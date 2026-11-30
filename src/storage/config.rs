@@ -30,6 +30,8 @@ pub mod keys {
     pub const MAX_TILE_STORAGE_MB: &str = "client.max_tile_storage_mb";
     pub const ROV_HTTP_CONNECT_TIMEOUT_MS: &str = "client.rov_http_connect_timeout_ms";
     pub const ROV_HTTP_REQUEST_TIMEOUT_MS: &str = "client.rov_http_request_timeout_ms";
+    /// Appearance: "light" or "dark" (unset means dark).
+    pub const THEME: &str = "client.theme";
 }
 
 /// Persisted configuration accessor.

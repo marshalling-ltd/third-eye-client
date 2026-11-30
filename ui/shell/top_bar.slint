@@ -1,4 +1,5 @@
 import { HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
 
 // A single row in the grid-menu popup opened from the top bar's grid icon.
 // Mirrors the destinations the old NavSidebar exposed, now reached via a
@@ -11,14 +12,14 @@ component NavMenuItem inherits Rectangle {
 
     height: 36px;
     border-radius: 6px;
-    background: root.active ? #0a84ff22 : (touch.has-hover ? #ffffff0d : transparent);
+    background: root.active ? #0a84ff22 : (touch.has-hover ? Theme.hover : transparent);
     animate background { duration: 100ms; }
 
     Text {
         text: root.label;
         x: 12px;
         width: parent.width - 24px;
-        color: root.active ? #ffffff : #c7ccd6;
+        color: root.active ? Theme.text-primary : Theme.text-secondary;
         font-size: 13px;
         font-weight: root.active ? 700 : 400;
         vertical-alignment: center;
@@ -43,7 +44,7 @@ component GridIcon inherits VerticalBox {
             width: 4px;
             height: 4px;
             border-radius: 2px;
-            background: #c7ccd6;
+            background: Theme.text-secondary;
         }
     }
 }
@@ -81,7 +82,7 @@ export component TopBar inherits Rectangle {
     // content_inset + 32px button + content_inset, so the buttons land exactly
     // `content_inset` from the top edge.
     height: 52px;
-    background: root.overlay ? transparent : #1f2127;
+    background: root.overlay ? transparent : Theme.bar;
 
     // Bottom hairline separator (solid bar only — over the map there is no
     // edge to delineate).
@@ -89,7 +90,7 @@ export component TopBar inherits Rectangle {
         y: parent.height - 1px;
         width: 100%;
         height: 1px;
-        background: #3f4148;
+        background: Theme.border;
     }
 
     HorizontalBox {
@@ -116,8 +117,8 @@ export component TopBar inherits Rectangle {
                 // Over the map, match the translucent panel styling the map's
                 // own zoom/locate controls use.
                 background: root.overlay
-                    ? (menu_touch.has-hover ? #0a84ff33 : #0d1a2acc)
-                    : (menu_touch.has-hover ? #ffffff0d : transparent);
+                    ? (menu_touch.has-hover ? #0a84ff33 : Theme.hud-panel)
+                    : (menu_touch.has-hover ? Theme.hover : transparent);
                 border-width: root.overlay ? 1px : 0px;
                 border-color: #0a84ff44;
                 animate background { duration: 100ms; }
@@ -138,15 +139,15 @@ export component TopBar inherits Rectangle {
                 width: 32px;
                 height: 32px;
                 border-radius: 16px;
-                background: root.auth_is_signed_in ? #0a84ff33 : #3f4148;
+                background: root.auth_is_signed_in ? #0a84ff33 : Theme.border;
                 border-width: 1px;
-                border-color: root.auth_is_signed_in ? #0a84ff : #55585f;
+                border-color: root.auth_is_signed_in ? Theme.accent : Theme.border-strong;
 
                 Text {
                     text: root.avatar_text;
                     font-size: 13px;
                     font-weight: 700;
-                    color: #ffffff;
+                    color: Theme.text-primary;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -165,9 +166,9 @@ export component TopBar inherits Rectangle {
         width: 200px;
 
         Rectangle {
-            background: #262931;
+            background: Theme.surface-raised;
             border-width: 1px;
-            border-color: #3f4148;
+            border-color: Theme.border;
             border-radius: 8px;
 
             VerticalBox {
@@ -195,7 +196,7 @@ export component TopBar inherits Rectangle {
                     activated => { root.navigate_nmea(); nav_popup.close(); }
                 }
 
-                Rectangle { height: 1px; background: #3f4148; }
+                Rectangle { height: 1px; background: Theme.border; }
 
                 NavMenuItem {
                     label: "Profile";
