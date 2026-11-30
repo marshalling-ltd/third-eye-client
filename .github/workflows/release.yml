@@ -113,7 +113,8 @@ jobs:
           cp ffmpeg-x86_64/lib/*.dylib "$APP/Contents/MacOS/bin/x86_64/lib/" 2>/dev/null || true
           chmod -R 755 "$APP/Contents/MacOS/bin"
 
-          cp macos/Info.plist "$APP/Contents/Info.plist"
+          APP_VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
+          sed "s/@APP_VERSION@/$APP_VERSION/g" macos/Info.plist > "$APP/Contents/Info.plist"
           cp assets/logo.icns "$APP/Contents/Resources/logo.icns"
 
           find "$APP/Contents/MacOS/bin" -type f -exec codesign --force --sign - {} \;
@@ -200,7 +201,8 @@ jobs:
         run: |
           $pkgDir  = (Resolve-Path "package").Path
           $outFile = (Join-Path (Get-Location) "Third.Eye.Client.windows-x64-setup.exe")
-          makensis /DPKG_DIR="$pkgDir" /DOUT_FILE="$outFile" installer\windows.nsi
+          $appVersion = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          makensis /DPKG_DIR="$pkgDir" /DOUT_FILE="$outFile" /DAPP_VERSION="$appVersion" installer\windows.nsi
 
       - uses: actions/upload-artifact@v7
         with:

@@ -17,6 +17,7 @@ mkdir -p "$APP/Contents/MacOS"
 cp "target/debug/examples/$EX" "$APP/Contents/MacOS/rfcomm_spike"
 sed -e 's#<string>third-eye-client</string>#<string>rfcomm_spike</string>#' \
     -e 's#dev.warp.third-eye-client#dev.warp.third-eye-rfcomm-spike#' \
+    -e "s#@APP_VERSION@#$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)#g" \
     -e '/CFBundleIconFile/,+1d' macos/Info.plist > "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
 OUT="$(mktemp)"

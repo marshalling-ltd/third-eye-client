@@ -95,6 +95,7 @@ const DEFAULT_ROV_CLIENT_IP: &str = "192.168.1.103";
 const DEFAULT_ROV_CLIENT_NETMASK: &str = "255.255.255.0";
 const DEFAULT_ROV_UDP_BIND_HOST: &str = "0.0.0.0";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const APP_LICENSE: &str = env!("CARGO_PKG_LICENSE");
 const GITHUB_RELEASES_API_URL: &str =
     "https://api.github.com/repos/marshalling-ltd/third-eye-client/releases?per_page=30";
 const UPDATE_CHECK_USER_AGENT: &str = "third-eye-client-update-check";
@@ -1215,6 +1216,7 @@ fn apply_state_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
     ui.set_max_tile_storage_mb(state.config.max_tile_storage_mb.clone().into());
     ui.set_tile_cache_size_text(state.tile_cache_size_text.clone().into());
     ui.set_app_version(state.update.current_version.clone().into());
+    ui.set_app_license(APP_LICENSE.into());
     ui.set_update_status_text(state.update.status_text.clone().into());
     ui.set_update_latest_version(state.update.latest_version.clone().into());
     ui.set_update_available(state.update.update_available);

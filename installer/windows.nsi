@@ -58,6 +58,9 @@ Section "Install"
 
   ; Registry — add/update entry (enables "Programs and Features" uninstall).
   WriteRegStr   HKLM "${REG_KEY}" "DisplayName"     "${APP_NAME}"
+!ifdef APP_VERSION
+  WriteRegStr   HKLM "${REG_KEY}" "DisplayVersion"  "${APP_VERSION}"
+!endif
   WriteRegStr   HKLM "${REG_KEY}" "UninstallString"  '"$INSTDIR\Uninstall.exe"'
   WriteRegStr   HKLM "${REG_KEY}" "InstallLocation"  "$INSTDIR"
   WriteRegStr   HKLM "${REG_KEY}" "Publisher"        "Marshalling"

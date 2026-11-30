@@ -827,7 +827,7 @@ const MAP_DARK_PIVOT_SUM: i32 = 472;
 
 /// Restyles a standard light OSM tile into the dark navy brand look, in place.
 ///
-/// Tiles stay cached on disk as the original PNGs; this runs after every
+/// Tiles stay cached on disk as the original PNG files; this runs after every
 /// decode, so the palette can change without invalidating the cache.
 ///
 /// Lightness is remapped along a V-shaped curve (dark ink becomes bright,

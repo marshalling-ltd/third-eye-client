@@ -15,9 +15,9 @@
 	<key>CFBundleIconFile</key>
 	<string>logo.icns</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>@APP_VERSION@</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>@APP_VERSION@</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Third Eye uses your location to center the OpenStreetMap view near your device.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>

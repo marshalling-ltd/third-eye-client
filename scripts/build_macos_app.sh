@@ -66,7 +66,8 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "$APP_BINARY_SOURCE" "$APP_BINARY_DEST"
 chmod 755 "$APP_BINARY_DEST"
-cp "$INFO_PLIST_SOURCE" "$CONTENTS_DIR/Info.plist"
+APP_VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -1)"
+sed "s/@APP_VERSION@/$APP_VERSION/g" "$INFO_PLIST_SOURCE" > "$CONTENTS_DIR/Info.plist"
 if [[ -f "$APP_ICON_SOURCE" ]]; then
   cp "$APP_ICON_SOURCE" "$RESOURCES_DIR/logo.icns"
 else

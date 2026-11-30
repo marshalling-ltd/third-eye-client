@@ -69,6 +69,7 @@ export component AppWindow inherits Window {
     // email); used by the Profile nav item's and Profile page's avatar.
     in-out property <string> auth_avatar_text: "?";
     in-out property <string> app_version;
+    in-out property <string> app_license;
     in-out property <string> running_build_info;
     in-out property <string> update_status_text;
     in-out property <string> update_latest_version;
@@ -592,6 +593,7 @@ export component AppWindow inherits Window {
                 local_network_info: root.local_network_info;
                 server_base_url <=> root.server_base_url;
                 app_version: root.app_version;
+                app_license: root.app_license;
                 running_build_info: root.running_build_info;
                 update_status_text: root.update_status_text;
                 update_latest_version: root.update_latest_version;

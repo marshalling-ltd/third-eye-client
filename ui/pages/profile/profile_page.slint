@@ -1,4 +1,4 @@
-import { Button, CheckBox, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
 import { DeviceRow, DeviceListPage } from "../devices/device_list.slint";
 import { DeviceDetailPage } from "../devices/device_detail.slint";
 
@@ -90,6 +90,7 @@ export component ProfilePage inherits VerticalBox {
     in property <string> local_network_info;
     in-out property <string> server_base_url;
     in property <string> app_version;
+    in property <string> app_license;
     in property <string> running_build_info;
     in property <string> update_status_text;
     in property <string> update_latest_version;
@@ -450,6 +451,17 @@ export component ProfilePage inherits VerticalBox {
                 color: #8f96a3;
                 font-size: 11px;
             }
+
+            SettingsSectionHeader { title: "About"; }
+            Text { text: "Third Eye v" + root.app_version; font-size: 12px; }
+            Text { text: "License: " + root.app_license; color: #8f96a3; font-size: 12px; }
+            Text {
+                text: "Built with Slint, used under the Slint Royalty-Free License.";
+                wrap: word-wrap;
+                color: #8f96a3;
+                font-size: 11px;
+            }
+            AboutSlint { max-height: 220px; }
 
             SettingsSectionHeader { title: "ROV network"; }
             Button {
