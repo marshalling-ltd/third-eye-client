@@ -55,7 +55,12 @@ fi
 echo "Building $EXECUTABLE_NAME ($BUILD_PROFILE)..."
 cargo build "${CARGO_BUILD_ARGS[@]}" --bin "$EXECUTABLE_NAME"
 
-BINARY_SOURCE="$ROOT_DIR/target/$PROFILE_DIR/$EXECUTABLE_NAME"
+# Ask cargo where it put the build: target-dir may be overridden by
+# CARGO_TARGET_DIR or a user-level ~/.cargo/config.toml.
+CARGO_TARGET_DIR_RESOLVED="$(cd "$ROOT_DIR" && cargo metadata --no-deps --format-version 1 \
+  | grep -o '"target_directory":"[^"]*"' | head -n1 | cut -d'"' -f4)"
+CARGO_TARGET_DIR_RESOLVED="${CARGO_TARGET_DIR_RESOLVED:-$ROOT_DIR/target}"
+BINARY_SOURCE="$CARGO_TARGET_DIR_RESOLVED/$PROFILE_DIR/$EXECUTABLE_NAME"
 if [[ ! -f "$BINARY_SOURCE" ]]; then
   echo "Error: expected binary not found at $BINARY_SOURCE" >&2
   exit 1

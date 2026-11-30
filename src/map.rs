@@ -18,6 +18,15 @@ pub const MAX_ZOOM: u32 = 19;
 pub const MAP_IMAGE_SIZE_PX: u32 = 768;
 const MAP_TILE_SIZE_PX: isize = 256;
 const MAP_TILE_CACHE_MARGIN: isize = 8;
+/// Slint lengths are `f32`, which only has ~24 bits of precision. At zoom 19
+/// the world is 2^27 px wide, so absolute world coordinates get rounded to
+/// 8-16 px steps and tiles visibly misalign. Everything handed to Slint is
+/// therefore expressed relative to a local origin that is re-chosen (rebased)
+/// so the local viewport offset stays between these bounds, where `f32` is
+/// accurate to well below a pixel.
+const VIEW_ORIGIN_MARGIN_PX: f64 = 65_536.0;
+const VIEW_ORIGIN_REBASE_LOW_PX: f64 = 16_384.0;
+const VIEW_ORIGIN_REBASE_HIGH_PX: f64 = 262_144.0;
 pub const DEFAULT_OSM_TILE_USER_AGENT: &str =
     "third-eye-client/0.1 (desktop map viewer; set contact URL/email for production use)";
 
@@ -96,6 +105,10 @@ pub struct MapTilesState {
     visible_height: f64,
     offset_x: f64,
     offset_y: f64,
+    /// World-pixel origin of the coordinate space handed to Slint (see
+    /// `VIEW_ORIGIN_MARGIN_PX`). Always a multiple of the tile size.
+    origin_x: f64,
+    origin_y: f64,
     /// Persistent disk tile cache (SQLite-backed). `None` when tile saving is
     /// disabled.
     disk_cache: Option<TileCacheStore>,
@@ -118,6 +131,8 @@ impl MapTilesState {
             visible_height: f64::from(MAP_IMAGE_SIZE_PX),
             offset_x: 0.0,
             offset_y: 0.0,
+            origin_x: 0.0,
+            origin_y: 0.0,
             disk_cache: None,
             disk_cache_max_bytes: 0,
         }
@@ -141,6 +156,47 @@ impl MapTilesState {
         let max_y = (world_size - self.visible_height).max(0.0);
         self.offset_x = self.offset_x.clamp(min_x, max_x);
         self.offset_y = self.offset_y.clamp(min_y, max_y);
+        self.rebase_view_origin(false);
+    }
+
+    /// Re-chooses the local origin when the viewport drifts outside the
+    /// precise band (or always when `force`, e.g. after a zoom change). Only
+    /// rebasing near the band edges keeps the origin stable during a drag, so
+    /// the Flickable's in-progress gesture is not disturbed.
+    fn rebase_view_origin(&mut self, force: bool) {
+        fn pick(offset: f64, origin: f64, force: bool) -> f64 {
+            let local = offset - origin;
+            if !force && (VIEW_ORIGIN_REBASE_LOW_PX..=VIEW_ORIGIN_REBASE_HIGH_PX).contains(&local) {
+                return origin;
+            }
+            let tile = MAP_TILE_SIZE_PX as f64;
+            (((offset - VIEW_ORIGIN_MARGIN_PX) / tile).floor() * tile).max(0.0)
+        }
+        self.origin_x = pick(self.offset_x, self.origin_x, force);
+        self.origin_y = pick(self.offset_y, self.origin_y, force);
+    }
+
+    /// Converts absolute world pixels into the local (Slint) coordinate space.
+    pub fn world_to_view(&self, x: f64, y: f64) -> (f32, f32) {
+        ((x - self.origin_x) as f32, (y - self.origin_y) as f32)
+    }
+
+    /// Projects a lat/lon into the local (Slint) coordinate space.
+    pub fn lat_lon_to_view_px(&self, lat: f64, lon: f64, zoom_level: u32) -> (f32, f32) {
+        let (x, y) = lat_lon_to_world_px_f64(lat, lon, zoom_level);
+        self.world_to_view(x, y)
+    }
+
+    /// Absolute viewport offset in world pixels.
+    pub fn offset(&self) -> (f64, f64) {
+        (self.offset_x, self.offset_y)
+    }
+
+    /// Slint `content-x/y` for an absolute world offset, in the current local
+    /// coordinate space.
+    pub fn viewport_for_offset(&self, offset: (f64, f64)) -> (f32, f32) {
+        let (x, y) = self.world_to_view(offset.0, offset.1);
+        (-x, -y)
     }
 
     pub fn update_visible_size(&mut self, width: f64, height: f64, zoom_level: u32) -> bool {
@@ -168,8 +224,8 @@ impl MapTilesState {
     }
 
     pub fn set_offset_from_viewport(&mut self, viewport_x: f64, viewport_y: f64, zoom_level: u32) {
-        self.offset_x = -viewport_x;
-        self.offset_y = -viewport_y;
+        self.offset_x = self.origin_x - viewport_x;
+        self.offset_y = self.origin_y - viewport_y;
         self.clamp_offset_to_world(zoom_level);
     }
 
@@ -198,6 +254,7 @@ impl MapTilesState {
         self.loading_tiles.clear();
         self.fallback_zoom = Some(current_zoom);
         self.clamp_offset_to_world(new_zoom);
+        self.rebase_view_origin(true);
     }
 
     pub fn zoom_focus_center(&self) -> (f64, f64) {
@@ -228,12 +285,13 @@ impl MapTilesState {
     }
 
     pub fn viewport_for_slint(&self, zoom_level: u32) -> (f32, f32, f32, f32) {
-        let world_size = Self::world_size_px(zoom_level) as f32;
+        let world_size = Self::world_size_px(zoom_level);
+        let (vp_x, vp_y) = self.viewport_for_offset((self.offset_x, self.offset_y));
         (
-            -(self.offset_x as f32),
-            -(self.offset_y as f32),
-            world_size,
-            world_size,
+            vp_x,
+            vp_y,
+            (world_size - self.origin_x) as f32,
+            (world_size - self.origin_y) as f32,
         )
     }
 
@@ -423,11 +481,13 @@ impl MapTilesState {
                         .is_some_and(|fallback_zoom| coord.z == fallback_zoom)
             })
             .map(|(coord, image)| {
-                let scale = 2.0_f32.powi(render_zoom as i32 - coord.z as i32);
+                let scale = f64::exp2(f64::from(render_zoom as i32 - coord.z as i32));
+                let size = MAP_TILE_SIZE_PX as f64 * scale;
+                let (x, y) = self.world_to_view(coord.x as f64 * size, coord.y as f64 * size);
                 TileRenderData {
-                    x: coord.x as f32 * MAP_TILE_SIZE_PX as f32 * scale,
-                    y: coord.y as f32 * MAP_TILE_SIZE_PX as f32 * scale,
-                    size: MAP_TILE_SIZE_PX as f32 * scale,
+                    x,
+                    y,
+                    size: size as f32,
                     image: image.clone(),
                 }
             })
@@ -521,7 +581,13 @@ pub fn compute_scale_bar(zoom: u32, lat: f64) -> (f32, String) {
     (BAR_PX, label)
 }
 
+#[cfg(test)]
 pub fn lat_lon_to_world_px(lat: f64, lon: f64, zoom_level: u32) -> (f32, f32) {
+    let (x, y) = lat_lon_to_world_px_f64(lat, lon, zoom_level);
+    (x as f32, y as f32)
+}
+
+fn lat_lon_to_world_px_f64(lat: f64, lon: f64, zoom_level: u32) -> (f64, f64) {
     let world_size = MapTilesState::world_size_px(zoom_level);
     let lon = lon.clamp(-180.0, 180.0);
     let lat = lat.clamp(-85.051_128_78, 85.051_128_78);
@@ -529,7 +595,7 @@ pub fn lat_lon_to_world_px(lat: f64, lon: f64, zoom_level: u32) -> (f32, f32) {
     let lat_rad = lat.to_radians();
     let y_world = ((1.0 - (lat_rad.tan() + (1.0 / lat_rad.cos())).ln() / PI) / 2.0) * world_size;
     let y_world = y_world.clamp(0.0, world_size);
-    (x_world as f32, y_world as f32)
+    (x_world, y_world)
 }
 
 // ---------------------------------------------------------------------------
@@ -734,11 +800,69 @@ fn decode_png_to_frame(bytes: &[u8]) -> Result<RgbaFrame> {
             image::imageops::FilterType::Triangle,
         )
         .to_rgba8();
+    let (width, height) = (image.width(), image.height());
+    let mut rgba = image.into_raw();
+    recolor_tile_dark(&mut rgba);
     Ok(RgbaFrame {
-        width: image.width(),
-        height: image.height(),
-        rgba: image.into_raw(),
+        width,
+        height,
+        rgba,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Dark brand restyle
+// ---------------------------------------------------------------------------
+
+/// Navy that the light OSM land colour is mapped to (matches the map canvas).
+const MAP_DARK_LAND_RGB: [i32; 3] = [0x0d, 0x1b, 0x2a];
+/// Near-white that dark OSM ink (labels, outlines) is mapped to.
+const MAP_DARK_INK_RGB: [i32; 3] = [0xe8, 0xea, 0xf0];
+/// Target lightness of land and of ink on the 0..=255 scale.
+const MAP_DARK_LAND_LIGHTNESS: i32 = 22;
+const MAP_DARK_INK_LIGHTNESS: i32 = 232;
+/// Source `max + min` channel sum at which the output is darkest. Sits just
+/// below the OSM land colour so that white roads end up lighter than land.
+const MAP_DARK_PIVOT_SUM: i32 = 472;
+
+/// Restyles a standard light OSM tile into the dark navy brand look, in place.
+///
+/// Tiles stay cached on disk as the original PNGs; this runs after every
+/// decode, so the palette can change without invalidating the cache.
+///
+/// Lightness is remapped along a V-shaped curve (dark ink becomes bright,
+/// land becomes navy, white roads become a lighter slate), the result is
+/// tinted along a navy ramp, and half of the source chroma is added back so
+/// water, parks and major roads keep a hint of their hue. Alpha is untouched.
+fn recolor_tile_dark(rgba: &mut [u8]) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        let channels = [
+            i32::from(pixel[0]),
+            i32::from(pixel[1]),
+            i32::from(pixel[2]),
+        ];
+        let max = channels[0].max(channels[1]).max(channels[2]);
+        let min = channels[0].min(channels[1]).min(channels[2]);
+        // Twice the HSL lightness; kept doubled to stay in integer maths.
+        let sum = max + min;
+
+        let lightness = if sum <= MAP_DARK_PIVOT_SUM {
+            MAP_DARK_INK_LIGHTNESS - sum * 212 / MAP_DARK_PIVOT_SUM
+        } else {
+            20 + (sum - MAP_DARK_PIVOT_SUM) * 42 / (510 - MAP_DARK_PIVOT_SUM)
+        };
+
+        for (index, channel) in channels.iter().enumerate() {
+            let land = MAP_DARK_LAND_RGB[index];
+            let ink = MAP_DARK_INK_RGB[index];
+            let ramp = land
+                + (lightness - MAP_DARK_LAND_LIGHTNESS) * (ink - land)
+                    / (MAP_DARK_INK_LIGHTNESS - MAP_DARK_LAND_LIGHTNESS);
+            // (2c - sum) / 4 is half of the channel's offset from lightness.
+            let chroma = (2 * channel - sum) / 4;
+            pixel[index] = (ramp + chroma).clamp(0, 255) as u8;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -918,6 +1042,53 @@ mod tests {
         );
     }
 
+    /// Recolours a single RGBA pixel and returns the result.
+    fn recolored(pixel: [u8; 4]) -> [u8; 4] {
+        let mut rgba = pixel;
+        recolor_tile_dark(&mut rgba);
+        rgba
+    }
+
+    fn lightness(pixel: [u8; 4]) -> u32 {
+        let rgb = &pixel[..3];
+        let max = u32::from(*rgb.iter().max().expect("rgb"));
+        let min = u32::from(*rgb.iter().min().expect("rgb"));
+        u32::midpoint(max, min)
+    }
+
+    #[test]
+    fn recolor_tile_dark_maps_land_to_brand_navy() {
+        let [r, g, b, a] = recolored([0xf2, 0xef, 0xe9, 255]);
+        assert!(r.abs_diff(0x0d) <= 6, "r={r}");
+        assert!(g.abs_diff(0x1b) <= 6, "g={g}");
+        assert!(b.abs_diff(0x2a) <= 6, "b={b}");
+        assert_eq!(a, 255);
+    }
+
+    #[test]
+    fn recolor_tile_dark_orders_ink_roads_and_land() {
+        let land = lightness(recolored([0xf2, 0xef, 0xe9, 255]));
+        let road = lightness(recolored([255, 255, 255, 255]));
+        let ink = lightness(recolored([0, 0, 0, 255]));
+        assert!(road > land + 20, "road={road} land={land}");
+        assert!(ink > 200, "ink={ink}");
+    }
+
+    #[test]
+    fn recolor_tile_dark_keeps_water_blue_and_alpha() {
+        let [r, g, b, a] = recolored([0xaa, 0xd3, 0xdf, 128]);
+        assert!(b > g && g > r, "rgb=({r},{g},{b})");
+        assert!(b < 128, "water should stay dark, b={b}");
+        assert_eq!(a, 128);
+    }
+
+    #[test]
+    fn decode_png_to_frame_applies_dark_restyle() {
+        let png = solid_png(8, 8, [255, 255, 255, 255]);
+        let frame = decode_png_to_frame(&png).expect("decode ok");
+        assert_eq!(&frame.rgba[..4], &recolored([255, 255, 255, 255]));
+    }
+
     #[test]
     fn decode_png_to_frame_rejects_garbage() {
         let err = decode_png_to_frame(&[0, 1, 2, 3, 4]).expect_err("should fail");
@@ -976,6 +1147,29 @@ mod tests {
         let world = MapTilesState::world_size_px(5) as f32;
         assert!((w - world).abs() < 1.0);
         assert!((h - world).abs() < 1.0);
+    }
+
+    #[test]
+    fn max_zoom_view_coordinates_stay_small_and_precise() {
+        let mut state = MapTilesState::new();
+        state.update_visible_size(800.0, 600.0, MAX_ZOOM);
+        state.center_on_location(45.8, 15.97, MAX_ZOOM);
+        let (vx, vy, _, _) = state.viewport_for_slint(MAX_ZOOM);
+        // Local viewport stays in the precise band instead of ~-7e7.
+        assert!(-vx <= VIEW_ORIGIN_REBASE_HIGH_PX as f32 && -vx >= 0.0);
+        assert!(-vy <= VIEW_ORIGIN_REBASE_HIGH_PX as f32 && -vy >= 0.0);
+        // A fractional pan survives the f32 round trip through Slint.
+        let (ox, oy) = state.offset();
+        let (vx, vy) = state.viewport_for_offset((ox + 0.25, oy + 0.5));
+        state.set_offset_from_viewport(f64::from(vx), f64::from(vy), MAX_ZOOM);
+        let (nx, ny) = state.offset();
+        assert!((nx - (ox + 0.25)).abs() < 0.05);
+        assert!((ny - (oy + 0.5)).abs() < 0.05);
+        // Neighbouring tiles land exactly one tile apart.
+        let tx = (ox / MAP_TILE_SIZE_PX as f64).floor();
+        let (a, _) = state.world_to_view(tx * 256.0, 0.0);
+        let (b, _) = state.world_to_view((tx + 1.0) * 256.0, 0.0);
+        assert_eq!(b - a, 256.0);
     }
 
     // -----------------------------------------------------------------------

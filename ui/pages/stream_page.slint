@@ -62,10 +62,55 @@ export component StreamPage inherits Rectangle {
         source: root.stream_image;
         image-fit: cover;
     }
+    // Underwater backdrop shown until the first video frame arrives, so the
+    // page is never a blank black screen while idle or connecting. Same sea
+    // gradient, seabed and bubbles as the live-stream mockup (#163).
+    if !root.has_stream_image : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: @linear-gradient(180deg, #1c5a86 0%, #0f3554 55%, #081a2c 100%);
+
+        // Bubbles, positioned as fractions of the page so they spread with
+        // the window.
+        Rectangle { x: parent.width * 0.234 - 5px; y: parent.height * 0.30 - 5px; width: 10px; height: 10px; border-radius: 5px; background: #ffffff14; }
+        Rectangle { x: parent.width * 0.248 - 3px; y: parent.height * 0.25 - 3px; width: 6px; height: 6px; border-radius: 3px; background: #ffffff14; }
+        Rectangle { x: parent.width * 0.641 - 6px; y: parent.height * 0.41 - 6px; width: 12px; height: 12px; border-radius: 6px; background: #ffffff14; }
+        Rectangle { x: parent.width * 0.658 - 3px; y: parent.height * 0.36 - 3px; width: 6px; height: 6px; border-radius: 3px; background: #ffffff14; }
+        Rectangle { x: parent.width * 0.5 - 4px; y: parent.height * 0.20 - 4px; width: 8px; height: 8px; border-radius: 4px; background: #ffffff14; }
+
+        // Seabed: two ridges anchored to the bottom edge. Height follows the
+        // width at the viewbox's own ratio so the curves never distort.
+        Path {
+            width: parent.width;
+            height: parent.width * 220 / 1280;
+            x: 0;
+            y: parent.height - self.height;
+            viewbox-x: 0;
+            viewbox-y: 580;
+            viewbox-width: 1280;
+            viewbox-height: 220;
+            commands: "M0 640 C200 590 330 660 520 630 S860 580 1040 640 1280 610 1280 610 V800 H0 Z";
+            fill: #0a2136;
+            stroke-width: 0px;
+        }
+        Path {
+            width: parent.width;
+            height: parent.width * 220 / 1280;
+            x: 0;
+            y: parent.height - self.height;
+            viewbox-x: 0;
+            viewbox-y: 580;
+            viewbox-width: 1280;
+            viewbox-height: 220;
+            commands: "M0 700 C260 660 420 730 700 690 S1100 700 1280 670 V800 H0 Z";
+            fill: #07182a;
+            stroke-width: 0px;
+        }
+    }
     if !root.has_stream_image : Text {
         text: (root.stream_status == "" ? "No stream active. Press \u{25b6} Start to begin." : root.stream_status)
             + (root.rov_link_text == "" ? "" : "\n\n" + root.rov_link_text);
-        color: #8f96a3;
+        color: #c7d3e0;
         font-size: 16px;
         wrap: word-wrap;
         horizontal-alignment: center;
@@ -153,7 +198,9 @@ export component StreamPage inherits Rectangle {
     // bar (52px) so it clears the grid-menu and avatar buttons.
     Rectangle {
         width: 130px;
-        height: 60px;
+        // Size to the text, not a fixed 60px: Linux fonts have taller line
+        // heights than macOS, which pushed the GPS row past the box.
+        height: status-box.preferred-height;
         x: parent.width - self.width - 10px;
         y: 52px;
         border-radius: 12px;
@@ -161,7 +208,7 @@ export component StreamPage inherits Rectangle {
         border-width: 1px;
         border-color: #0a84ff44;
 
-        VerticalBox {
+        status-box := VerticalBox {
             padding: 8px;
             spacing: 3px;
             Text {

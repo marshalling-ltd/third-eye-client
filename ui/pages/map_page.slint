@@ -84,7 +84,8 @@ export component MapPage inherits Rectangle {
         width: parent.width;
         height: parent.height;
         clip: true;
-        background: #ffffff;
+        // Matches the land colour of the recoloured tiles (see `recolor_tile_dark`).
+        background: #0d1b2a;
 
         map_fli := Flickable {
             content-x <=> root.map_viewport_x;
@@ -95,8 +96,11 @@ export component MapPage inherits Rectangle {
             for tile in root.map_tiles : Image {
                 x: tile.x;
                 y: tile.y;
-                width: tile.size;
-                height: tile.size;
+                // +1px overlap hides hairline seams: with a fractional
+                // pan offset / HiDPI scale the renderer antialiases each
+                // tile's edges, letting the background bleed through.
+                width: tile.size + 1px;
+                height: tile.size + 1px;
                 source: tile.tile;
                 image-fit: fill;
             }

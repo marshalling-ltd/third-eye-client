@@ -36,7 +36,7 @@ use anyhow::{Context, Result};
 use map::{
     DEFAULT_OSM_TILE_USER_AGENT, DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM, MapState, MapTilesState,
     RgbaFrame, ViewportAnimation, compute_scale_bar, ease_out_cubic, haversine_m,
-    lat_lon_to_world_px, rgba_frame_to_slint_image,
+    rgba_frame_to_slint_image,
 };
 #[cfg(target_os = "macos")]
 use map::{
@@ -1245,15 +1245,17 @@ fn devices_row_model(state: &ThirdEyeState) -> ModelRc<DeviceRow> {
     ModelRc::new(VecModel::from(rows))
 }
 
-/// Projects an AOI outline into world pixels and builds the Slint path for it
-/// (relative to the polygon's bounding box).
-fn aoi_shape(outline: &[(f64, f64)], zoom: u32, image: Option<slint::Image>) -> AoiShape {
+/// Projects an AOI outline into the map's local view pixels and builds the
+/// Slint path for it (relative to the polygon's bounding box).
+fn aoi_shape(
+    outline: &[(f64, f64)],
+    tiles: &MapTilesState,
+    zoom: u32,
+    image: Option<slint::Image>,
+) -> AoiShape {
     let points: Vec<(f32, f32)> = outline
         .iter()
-        .map(|&(lat, lon)| {
-            let (x, y) = lat_lon_to_world_px(lat, lon, zoom);
-            (x, y)
-        })
+        .map(|&(lat, lon)| tiles.lat_lon_to_view_px(lat, lon, zoom))
         .collect();
     let min_x = points.iter().map(|p| p.0).fold(f32::MAX, f32::min);
     let min_y = points.iter().map(|p| p.1).fold(f32::MAX, f32::min);
@@ -2191,7 +2193,7 @@ fn apply_map_runtime_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
     ui.set_pin_lat_lon_short(pin_short.into());
     match (state.map.lat, state.map.lon) {
         (Some(lat), Some(lon)) => {
-            let (pin_x, pin_y) = lat_lon_to_world_px(lat, lon, state.map.zoom);
+            let (pin_x, pin_y) = state.map_tiles.lat_lon_to_view_px(lat, lon, state.map.zoom);
             ui.set_map_pin_world_x(pin_x);
             ui.set_map_pin_world_y(pin_y);
             ui.set_map_has_pin(true);
@@ -2235,7 +2237,9 @@ fn apply_map_runtime_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
             .items
             .iter()
             .map(|item| {
-                let (x, y) = lat_lon_to_world_px(item.lat, item.lon, state.map.zoom);
+                let (x, y) = state
+                    .map_tiles
+                    .lat_lon_to_view_px(item.lat, item.lon, state.map.zoom);
                 NearbyPin {
                     x,
                     y,
@@ -2262,7 +2266,7 @@ fn apply_map_runtime_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
                 .aoi_images
                 .get(&item.id)
                 .map(|(_, image)| image.clone());
-            aoi_shape(&item.outline, state.map.zoom, image)
+            aoi_shape(&item.outline, &state.map_tiles, state.map.zoom, image)
         })
         .collect();
     ui.set_aoi_shapes(ModelRc::new(VecModel::from(aoi_shapes)));
@@ -3749,7 +3753,7 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
             };
             state.set_map_visible_size(f64::from(viewport_width), f64::from(viewport_height));
             state.map_tiles.fallback_zoom = None;
-            let (old_vp_x, old_vp_y, _, _) = state.map_tiles.viewport_for_slint(state.map.zoom);
+            let old_offset = state.map_tiles.offset();
             // Non-blocking: try NMEA GPS, then CoreLocation cached fix.
             // Never call the blocking detect_location() from an event handler.
             let fresh = if let Some((lat, lon)) = state.nmea_gps.latest_location() {
@@ -3780,6 +3784,8 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
                 state.map.status =
                     "No location available. Use Detect Location button first.".to_string();
             }
+            // Re-express the old offset in the (possibly rebased) local space.
+            let (old_vp_x, old_vp_y) = state.map_tiles.viewport_for_offset(old_offset);
             let (target_vp_x, target_vp_y, _, _) =
                 state.map_tiles.viewport_for_slint(state.map.zoom);
             if (old_vp_x - target_vp_x).abs() > 1.0 || (old_vp_y - target_vp_y).abs() > 1.0 {
