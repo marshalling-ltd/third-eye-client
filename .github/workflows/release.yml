@@ -255,6 +255,7 @@ jobs:
           [Desktop Entry]
           Type=Application
           Name=Third Eye
+          Comment=Map, telemetry and live video for Third Eye devices
           Exec=third-eye-client
           Icon=logo
           StartupWMClass=third-eye-client
@@ -273,10 +274,22 @@ jobs:
             ./appimagetool appdir Third.Eye.Client.linux-x64.AppImage
           chmod +x Third.Eye.Client.linux-x64.AppImage
 
+      - name: Create .deb
+        run: |
+          chmod +x scripts/build_deb.sh
+          scripts/build_deb.sh target/release/third-eye-client \
+            Third.Eye.Client.linux-amd64.deb appdir/usr/bin/ffmpeg
+          dpkg-deb --info Third.Eye.Client.linux-amd64.deb
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux-appimage
           path: Third.Eye.Client.linux-x64.AppImage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: Third.Eye.Client.linux-amd64.deb
 
   # ---------------------------------------------------------------------------
   # Publish — semantic release on tags, prerelease mirror on release branch
@@ -326,6 +339,11 @@ jobs:
           name: linux-appimage
           path: artifacts/
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-deb
+          path: artifacts/
+
       - name: Create tagged release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -342,6 +360,7 @@ jobs:
           | **macOS** (Apple Silicon + Intel) | \`Third.Eye.Client.macos-universal.dmg\` | Mount DMG → drag app to Applications. ffmpeg included. |
           | **Windows** x64 | \`Third.Eye.Client.windows-x64-setup.exe\` | Installs to Program Files, includes ffmpeg |
           | **Linux** x64 | \`Third.Eye.Client.linux-x64.AppImage\` | \`chmod +x\` then run — no install needed. ffmpeg included. |
+          | **Debian / Ubuntu** x64 | \`Third.Eye.Client.linux-amd64.deb\` | \`sudo apt install ./Third.Eye.Client.linux-amd64.deb\`. ffmpeg included. |
           EOF
           )"
 
@@ -361,6 +380,7 @@ jobs:
             artifacts/Third.Eye.Client.macos-universal.dmg \
             artifacts/Third.Eye.Client.windows-x64-setup.exe \
             artifacts/Third.Eye.Client.linux-x64.AppImage \
+            artifacts/Third.Eye.Client.linux-amd64.deb \
             --clobber
 
       - name: Create/update latest release mirror
@@ -390,8 +410,10 @@ jobs:
           | **macOS** (Apple Silicon + Intel) | \`Third.Eye.Client.macos-universal.dmg\` | Mount DMG → drag app to Applications. ffmpeg included. |
           | **Windows** x64 | \`Third.Eye.Client.windows-x64-setup.exe\` | Installs to Program Files, includes ffmpeg |
           | **Linux** x64 | \`Third.Eye.Client.linux-x64.AppImage\` | \`chmod +x\` then run — no install needed. ffmpeg included. |
+          | **Debian / Ubuntu** x64 | \`Third.Eye.Client.linux-amd64.deb\` | \`sudo apt install ./Third.Eye.Client.linux-amd64.deb\`. ffmpeg included. |
           EOF
           )" \
             artifacts/Third.Eye.Client.macos-universal.dmg \
             artifacts/Third.Eye.Client.windows-x64-setup.exe \
-            artifacts/Third.Eye.Client.linux-x64.AppImage
+            artifacts/Third.Eye.Client.linux-x64.AppImage \
+            artifacts/Third.Eye.Client.linux-amd64.deb

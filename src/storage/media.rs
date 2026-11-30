@@ -1160,4 +1160,142 @@ mod tests {
         let subtitle = build_info_subtitle(&record);
         assert_eq!(subtitle, "1.5 MB");
     }
+
+    #[test]
+    fn info_subtitle_includes_duration() {
+        let mut record = sample_local_record(Some("video/mp4"));
+        record.duration_s = Some(7);
+        assert!(build_info_subtitle(&record).ends_with(" \u{2022} 7s"));
+    }
+
+    #[test]
+    fn details_text_includes_duration_and_hash() {
+        let mut record = sample_local_record(Some("video/mp4"));
+        record.duration_s = Some(5);
+        record.local_sha256 = Some("abcd".into());
+        let text = build_details_text(0, &record);
+        assert!(text.contains("Duration: 5 s"));
+        assert!(text.contains("Local SHA-256: abcd"));
+    }
+
+    #[test]
+    fn capture_text_lists_partial_coordinates_and_extras() {
+        let mut meta = sample_capture_metadata();
+        meta.lon_e7 = None;
+        meta.imu_json = Some("{\"ax\":1}".into());
+        meta.batteries_json = Some("[80]".into());
+        meta.note = Some("wreck".into());
+        meta.tags_json = Some("[\"hull\"]".into());
+        let text = build_capture_text(0, &meta);
+        assert!(text.contains("lat_e7=455012340"));
+        assert!(!text.contains("Coordinates"));
+        assert!(text.contains("IMU: {\"ax\":1}"));
+        assert!(text.contains("Batteries: [80]"));
+        assert!(text.contains("Note: wreck"));
+        assert!(text.contains("Tags: [\"hull\"]"));
+
+        meta.lat_e7 = None;
+        meta.lon_e7 = Some(161_234_560);
+        meta.batteries_json = Some("[]".into());
+        meta.note = Some(String::new());
+        meta.tags_json = Some("[]".into());
+        let text = build_capture_text(0, &meta);
+        assert!(text.contains("lon_e7=161234560"));
+        assert!(!text.contains("Batteries"));
+        assert!(!text.contains("Note"));
+        assert!(!text.contains("Tags"));
+    }
+
+    #[test]
+    fn guess_mime_covers_known_extensions() {
+        assert_eq!(guess_mime("a.JPG").as_deref(), Some("image/jpeg"));
+        assert_eq!(guess_mime("a.jpeg").as_deref(), Some("image/jpeg"));
+        assert_eq!(guess_mime("a.dng").as_deref(), Some("image/x-adobe-dng"));
+        assert_eq!(guess_mime("a.png").as_deref(), Some("image/png"));
+        assert_eq!(guess_mime("a.mp4").as_deref(), Some("video/mp4"));
+        assert_eq!(guess_mime("a.MOV").as_deref(), Some("video/quicktime"));
+        assert_eq!(guess_mime("a.txt"), None);
+    }
+
+    #[test]
+    fn local_file_name_strips_directories() {
+        assert_eq!(local_media_file_name("dir/x.jpg"), "x.jpg");
+        assert_eq!(local_media_file_name(""), "unnamed-media");
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("te-media-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn jpeg_payloads_are_re_encoded_and_others_kept() {
+        let dir = temp_dir("write");
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 6, image::Rgb([10, 120, 200]))
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let target = dir.join("a.jpg");
+        let saved = write_media_bytes_optimized(&target, "a.jpg", jpeg.get_ref()).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), saved);
+        assert_eq!(image::image_dimensions(&target).unwrap(), (8, 6));
+
+        // Undecodable "JPEG" and non-JPEG files are written byte-for-byte.
+        for name in ["bad.jpg", "clip.mp4"] {
+            let target = dir.join(name);
+            let saved = write_media_bytes_optimized(&target, name, b"raw").unwrap();
+            assert_eq!(saved, b"raw");
+            assert_eq!(std::fs::read(&target).unwrap(), b"raw");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn remove_by_name_drops_the_row() {
+        let store = MediaStore::new(open_in_memory().unwrap());
+        store
+            .apply_rov_listing(&[info("id-a", "a.jpeg", 1)], None)
+            .unwrap();
+        assert_eq!(store.list_all().unwrap().len(), 1);
+        store.remove_by_name("a.jpeg").unwrap();
+        assert_eq!(store.list_all().unwrap(), [] as [LocalMediaRecord; 0]);
+    }
+
+    #[test]
+    fn sync_from_rov_reconciles_the_camera_listing() {
+        let mut server = mockito::Server::new();
+        let body = serde_json::json!([{
+            "name": "a.jpeg",
+            "size": 42,
+            "canplayback": false,
+            "origin": {
+                "width": 1920, "height": 1080, "duration": 0, "fps": 0,
+                "br": 0, "multi": 0, "withOsd": false, "id": "id-a", "stat": 0
+            }
+        }])
+        .to_string();
+        let listing = server
+            .mock("GET", "/v1/medias")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(body)
+            .create();
+        let camera = CameraApiClient::new(server.url());
+        let store = MediaStore::new(open_in_memory().unwrap());
+        let report = store.sync_from_rov(&camera, None).unwrap();
+        listing.assert();
+        assert_eq!(report.new_media, 1);
+        assert_eq!(report.total_on_rov, 1);
+    }
+
+    #[test]
+    fn sync_from_rov_reports_camera_errors() {
+        let mut server = mockito::Server::new();
+        server.mock("GET", "/v1/medias").with_status(500).create();
+        let camera = CameraApiClient::new(server.url());
+        let store = MediaStore::new(open_in_memory().unwrap());
+        assert!(store.sync_from_rov(&camera, None).is_err());
+    }
 }

@@ -131,4 +131,22 @@ mod tests {
             .unwrap();
         assert_eq!(fk, 1);
     }
+
+    #[test]
+    fn open_persistent_reports_unusable_paths() {
+        let dir = std::env::temp_dir().join(format!("te-db-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Parent "directory" is actually a file.
+        let file = dir.join("not-a-dir");
+        std::fs::write(&file, b"x").unwrap();
+        let err = open_persistent(&file.join("db.sqlite")).unwrap_err();
+        assert!(format!("{err:#}").contains("creating storage dir"));
+
+        // The database path itself is a directory.
+        assert!(open_persistent(&dir).is_err());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

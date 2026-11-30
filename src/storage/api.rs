@@ -482,4 +482,238 @@ mod tests {
         );
         assert!(result.is_err());
     }
+
+    // ---- error plumbing -----------------------------------------------------
+
+    #[test]
+    fn errors_render_a_readable_message() {
+        let server = ApiError::Server {
+            status: StatusCode::NOT_FOUND,
+            message: "nope".into(),
+        };
+        assert_eq!(
+            server.to_string(),
+            "server request failed (HTTP 404 Not Found): nope"
+        );
+        assert_eq!(
+            ApiError::from(anyhow::anyhow!("offline")).to_string(),
+            "network or decoding failure: offline"
+        );
+        assert_eq!(
+            ApiError::NotAuthenticated.to_string(),
+            "no active session; please sign in"
+        );
+        assert_eq!(
+            ApiError::SessionExpired.to_string(),
+            "session expired; please sign in again"
+        );
+        assert!(std::error::Error::source(&ApiError::SessionExpired).is_none());
+    }
+
+    #[test]
+    fn auth_errors_map_onto_api_errors() {
+        let server = ApiError::from(AuthError::Server {
+            status: StatusCode::BAD_REQUEST,
+            message: "bad".into(),
+        });
+        assert!(matches!(
+            server,
+            ApiError::Server { status: StatusCode::BAD_REQUEST, ref message } if message == "bad"
+        ));
+        assert!(matches!(
+            ApiError::from(AuthError::Transport(anyhow::anyhow!("x"))),
+            ApiError::Transport(_)
+        ));
+        assert!(matches!(
+            ApiError::from(AuthError::NotAuthenticated),
+            ApiError::NotAuthenticated
+        ));
+    }
+
+    #[test]
+    fn generated_errors_map_onto_api_errors() {
+        let response = map_generated_error::<()>(GeneratedApiError::ResponseError(
+            third_eye_openapi::apis::ResponseContent {
+                status: StatusCode::CONFLICT,
+                content: "taken".into(),
+                entity: None,
+            },
+        ));
+        assert!(matches!(
+            response,
+            ApiError::Server { status: StatusCode::CONFLICT, ref message } if message == "taken"
+        ));
+        let serde = serde_json::from_str::<u8>("x").unwrap_err();
+        assert!(matches!(
+            map_generated_error::<()>(GeneratedApiError::Serde(serde)),
+            ApiError::Transport(_)
+        ));
+        assert!(matches!(
+            map_generated_error::<()>(GeneratedApiError::Io(std::io::Error::other("io"))),
+            ApiError::Transport(_)
+        ));
+        let reqwest_err = reqwest::Client::new().get("not a url").build().unwrap_err();
+        assert!(matches!(
+            map_generated_error::<()>(GeneratedApiError::Reqwest(reqwest_err)),
+            ApiError::Transport(_)
+        ));
+    }
+
+    #[test]
+    fn configuration_rejects_invalid_urls() {
+        let err = configuration_for("not a url", &reqwest::Client::new(), "t").unwrap_err();
+        assert!(matches!(err, ApiError::Transport(_)));
+    }
+
+    // ---- ApiSession token lifecycle ----------------------------------------
+
+    /// Opens an in-memory store signed in against `server` with `token`.
+    fn signed_in(server: &mut mockito::Server, token: &str) -> crate::storage::AppStore {
+        let store = crate::storage::AppStore::open_in_memory().unwrap();
+        let body = serde_json::json!({
+            "access_token": token,
+            "refresh_token": "abc",
+            "status": "success"
+        })
+        .to_string();
+        let login = server
+            .mock("POST", "/api/v1/account/login")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(body)
+            .create();
+        store
+            .auth()
+            .login(&server.url(), "me@example.test", "pw")
+            .unwrap();
+        login.remove();
+        store
+    }
+
+    fn mock_refresh(server: &mut mockito::Server, status: usize, token: &str) -> mockito::Mock {
+        let body = serde_json::json!({
+            "access_token": token,
+            "refresh_token": "def",
+            "status": "success"
+        })
+        .to_string();
+        server
+            .mock("POST", "/api/v1/account/refresh-access-token")
+            .with_status(status)
+            .with_header("content-type", "application/json")
+            .with_body(body)
+            .create()
+    }
+
+    #[test]
+    fn signed_out_session_has_no_token() {
+        let store = crate::storage::AppStore::open_in_memory().unwrap();
+        assert!(!store.api().has_session());
+        assert!(matches!(
+            store.api().access_token("http://127.0.0.1:1"),
+            Err(ApiError::NotAuthenticated)
+        ));
+    }
+
+    #[test]
+    fn fresh_token_is_used_without_refreshing() {
+        let mut server = mockito::Server::new();
+        let token = make_jwt(2_000_000_000);
+        let store = signed_in(&mut server, &token);
+        let refresh = mock_refresh(&mut server, 200, "unused").expect(0);
+        assert!(store.api().has_session());
+        assert_eq!(store.api().access_token(&server.url()).unwrap(), token);
+        refresh.assert();
+    }
+
+    #[test]
+    fn expired_token_is_refreshed_proactively() {
+        let mut server = mockito::Server::new();
+        let store = signed_in(&mut server, &make_jwt(1));
+        let fresh = make_jwt(2_000_000_000);
+        let refresh = mock_refresh(&mut server, 200, &fresh);
+        assert_eq!(store.api().access_token(&server.url()).unwrap(), fresh);
+        refresh.assert();
+    }
+
+    #[test]
+    fn unknown_expiry_refreshes_at_most_once_per_interval() {
+        let mut server = mockito::Server::new();
+        let store = signed_in(&mut server, "opaque-token");
+        // The refreshed token is opaque too, so its expiry stays unknown.
+        let refresh = mock_refresh(&mut server, 200, "opaque-2").expect(1);
+        let api = store.api();
+        assert_eq!(api.access_token(&server.url()).unwrap(), "opaque-2");
+        // Within the rate-limit window: no second round-trip.
+        assert_eq!(api.access_token(&server.url()).unwrap(), "opaque-2");
+        refresh.assert();
+    }
+
+    #[test]
+    fn unreachable_refresh_falls_back_to_the_existing_token() {
+        let mut server = mockito::Server::new();
+        let stale = make_jwt(1);
+        let store = signed_in(&mut server, &stale);
+        assert_eq!(
+            store.api().access_token("http://127.0.0.1:1").unwrap(),
+            stale
+        );
+        assert!(store.api().has_session());
+    }
+
+    #[test]
+    fn refresh_server_error_is_reported_without_signing_out() {
+        let mut server = mockito::Server::new();
+        let store = signed_in(&mut server, &make_jwt(1));
+        let _refresh = mock_refresh(&mut server, 500, "x");
+        assert!(matches!(
+            store.api().access_token(&server.url()),
+            Err(ApiError::Server {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                ..
+            })
+        ));
+        assert!(store.api().has_session());
+    }
+
+    #[test]
+    fn rejected_refresh_ends_the_session() {
+        let mut server = mockito::Server::new();
+        let store = signed_in(&mut server, &make_jwt(1));
+        let _refresh = mock_refresh(&mut server, 401, "x");
+        assert!(matches!(
+            store.api().access_token(&server.url()),
+            Err(ApiError::SessionExpired)
+        ));
+        assert!(!store.api().has_session());
+    }
+
+    #[test]
+    fn call_runs_the_generated_operation_with_a_bearer_token() {
+        let mut server = mockito::Server::new();
+        let token = make_jwt(2_000_000_000);
+        let store = signed_in(&mut server, &token);
+        let http = reqwest::Client::new();
+        let seen = store
+            .api()
+            .call(&server.url(), &http, |configuration| async move {
+                Ok::<_, GeneratedApiError<()>>(configuration.bearer_access_token)
+            })
+            .unwrap();
+        assert_eq!(seen.as_deref(), Some(token.as_str()));
+    }
+
+    #[test]
+    fn call_maps_generated_errors() {
+        let mut server = mockito::Server::new();
+        let store = signed_in(&mut server, &make_jwt(2_000_000_000));
+        let http = reqwest::Client::new();
+        let result: Result<(), ApiError> =
+            store
+                .api()
+                .call(&server.url(), &http, |_configuration| async {
+                    Err(GeneratedApiError::<()>::Io(std::io::Error::other("io")))
+                });
+        assert!(matches!(result, Err(ApiError::Transport(_))));
+    }
 }

@@ -12,7 +12,8 @@ code:
 	@rustup run nightly cargo fmt
 	@rustup run nightly cargo fix --allow-dirty --allow-no-vcs --allow-staged
 	@rustup run nightly cargo clippy --fix --allow-dirty --allow-staged --all-targets --all-features -- -W clippy::pedantic
-	@rustup run nightly cargo clippy -- -W clippy::pedantic
+	@# Same strict lint as .github/workflows/ci.yml: pedantic warnings fail the build.
+	@rustup run nightly cargo clippy --all-targets --all-features -- -W clippy::pedantic -D warnings
 	@rustup run nightly cargo test --doc
 
 check: code nextest docs

@@ -1140,4 +1140,70 @@ mod tests {
             .expect("delete succeeds");
         delete_mock.assert();
     }
+
+    #[test]
+    fn rename_patches_only_the_name() {
+        let mut server = mockito::Server::new();
+        let store = AppStore::open_in_memory().unwrap();
+        sign_in(&store, &mut server);
+
+        let device_id = uuid::Uuid::new_v4();
+        let concurrency = uuid::Uuid::new_v4();
+        let patch = server
+            .mock("PATCH", format!("/api/v1/devices/{device_id}").as_str())
+            .match_body(mockito::Matcher::PartialJson(serde_json::json!({
+                "name": "Renamed",
+                "concurrency": concurrency,
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(device_model_json(device_id, concurrency, "Renamed").to_string())
+            .create();
+
+        let renamed = store
+            .devices()
+            .rename(
+                &server.url(),
+                &device_id.to_string(),
+                concurrency,
+                "Renamed".to_string(),
+            )
+            .expect("rename succeeds");
+        patch.assert();
+        assert_eq!(renamed.name, "Renamed");
+    }
+
+    #[test]
+    fn update_patches_name_and_configuration() {
+        let mut server = mockito::Server::new();
+        let store = AppStore::open_in_memory().unwrap();
+        sign_in(&store, &mut server);
+
+        let device_id = uuid::Uuid::new_v4();
+        let concurrency = uuid::Uuid::new_v4();
+        let configuration = serde_json::json!({"rtsp_url": "rtsp://10.0.0.1/live"});
+        let patch = server
+            .mock("PATCH", format!("/api/v1/devices/{device_id}").as_str())
+            .match_body(mockito::Matcher::PartialJson(serde_json::json!({
+                "name": "Updated",
+                "configuration": configuration,
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(device_model_json(device_id, concurrency, "Updated").to_string())
+            .create();
+
+        let updated = store
+            .devices()
+            .update(
+                &server.url(),
+                &device_id.to_string(),
+                concurrency,
+                "Updated".to_string(),
+                Some(configuration),
+            )
+            .expect("update succeeds");
+        patch.assert();
+        assert_eq!(updated.name, "Updated");
+    }
 }

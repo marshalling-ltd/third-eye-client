@@ -470,4 +470,25 @@ mod tests {
         );
         mock.assert();
     }
+
+    #[test]
+    fn attempt_send_supports_every_method() {
+        let mut server = mockito::Server::new();
+        let store = OutboxStore::new(open_in_memory().unwrap());
+        for method in ["get", "PUT", "PATCH", "DELETE"] {
+            let mock = server
+                .mock(method.to_ascii_uppercase().as_str(), "/m")
+                .with_status(204)
+                .create();
+            let mut req =
+                OutboxRequest::new_with_random_key(method, &format!("{}/m", server.url()));
+            // An empty key means "don't send the header".
+            req.idempotency_key = String::new();
+            let row = enqueue_and_pop(&store, &req);
+            attempt_send(&http_client(), &store, row).unwrap();
+            mock.assert();
+            mock.remove();
+        }
+        assert_eq!(store.pending_count().unwrap(), 0);
+    }
 }

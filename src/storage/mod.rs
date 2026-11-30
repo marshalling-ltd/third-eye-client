@@ -68,9 +68,13 @@ impl AppStore {
     /// Opens the default database (creating it if needed) and starts the
     /// outbox worker.
     pub fn open() -> Result<Self> {
-        let data_path = resolve_db_path()?;
-        let db = db::open_persistent(&data_path)?;
-        Self::from_db(db, Some(data_path), /*start_worker=*/ true)
+        Self::open_with_worker(&resolve_db_path()?)
+    }
+
+    /// Opens the database at `path` and starts the outbox worker.
+    fn open_with_worker(path: &std::path::Path) -> Result<Self> {
+        let db = db::open_persistent(path)?;
+        Self::from_db(db, Some(path.to_path_buf()), /*start_worker=*/ true)
     }
 
     /// Opens a database at a specific path. Used by tests and any caller that
@@ -222,5 +226,27 @@ mod tests {
         // still be safely callable multiple times, including via `Drop`.
         store.shutdown();
         store.shutdown();
+    }
+
+    #[test]
+    fn persistent_store_runs_and_stops_the_outbox_worker() {
+        let dir = std::env::temp_dir().join(format!("te-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("store.sqlite");
+        {
+            let store = AppStore::open_with_worker(&path).unwrap();
+            assert_eq!(store.data_path(), Some(&path));
+            store.shutdown();
+            // Dropping after an explicit shutdown must not stop it twice.
+        }
+        assert!(path.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn default_db_path_ends_with_the_db_file_name() {
+        let path = resolve_db_path().unwrap();
+        assert!(path.ends_with(DB_FILE_NAME));
     }
 }

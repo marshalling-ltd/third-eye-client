@@ -494,10 +494,18 @@ impl StoredCookie {
             .or_else(|| url.host_str().map(str::to_owned))
             .unwrap_or_default();
         let path = cookie.path().unwrap_or("/").to_owned();
-        let expires_ms = cookie.expires_datetime().map(|dt| {
-            let ts = dt.unix_timestamp();
-            ts.saturating_mul(1000)
-        });
+        // RFC 6265 §5.3: Max-Age takes precedence over Expires.
+        let expires_ms = cookie
+            .max_age()
+            .map(|age| {
+                let age_ms = i64::try_from(age.whole_milliseconds().max(0)).unwrap_or(i64::MAX);
+                now_ms().saturating_add(age_ms)
+            })
+            .or_else(|| {
+                cookie
+                    .expires_datetime()
+                    .map(|dt| dt.unix_timestamp().saturating_mul(1000))
+            });
         let same_site = cookie.same_site().map(|s| match s {
             SameSite::Strict => "Strict".to_string(),
             SameSite::Lax => "Lax".to_string(),
@@ -594,6 +602,241 @@ mod tests {
         assert!(
             cookies_str.contains("refresh_token=abc"),
             "got {cookies_str}"
+        );
+    }
+
+    #[test]
+    fn errors_render_a_readable_message() {
+        let server = AuthError::Server {
+            status: StatusCode::UNAUTHORIZED,
+            message: "bad password".into(),
+        };
+        assert_eq!(
+            server.to_string(),
+            "authentication failed (HTTP 401 Unauthorized): bad password"
+        );
+        assert_eq!(
+            AuthError::from(anyhow::anyhow!("offline")).to_string(),
+            "network or decoding failure: offline"
+        );
+        assert_eq!(
+            AuthError::NotAuthenticated.to_string(),
+            "no active session; please sign in"
+        );
+        assert!(std::error::Error::source(&AuthError::NotAuthenticated).is_none());
+        assert!(matches!(
+            AuthError::from_rusqlite(rusqlite::Error::QueryReturnedNoRows),
+            AuthError::Transport(_)
+        ));
+    }
+
+    #[test]
+    fn generated_errors_map_onto_auth_errors() {
+        let serde = serde_json::from_str::<u8>("x").unwrap_err();
+        assert!(matches!(
+            map_generated_error::<()>(GeneratedApiError::Serde(serde)),
+            AuthError::Transport(_)
+        ));
+        assert!(matches!(
+            map_generated_error::<()>(GeneratedApiError::Io(std::io::Error::other("io"))),
+            AuthError::Transport(_)
+        ));
+        let reqwest_err = reqwest::Client::new().get("not a url").build().unwrap_err();
+        assert!(matches!(
+            map_generated_error::<()>(GeneratedApiError::Reqwest(reqwest_err)),
+            AuthError::Transport(_)
+        ));
+    }
+
+    fn login_mock(server: &mut mockito::Server, token: &str) -> mockito::Mock {
+        let body = serde_json::json!({
+            "access_token": token,
+            "refresh_token": "abc",
+            "status": "success"
+        })
+        .to_string();
+        server
+            .mock("POST", "/api/v1/account/login")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_header("set-cookie", "refresh_token=abc; Path=/; HttpOnly")
+            .with_body(body)
+            .create()
+    }
+
+    fn cookie_count(db: &SharedDb) -> i64 {
+        db.lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM http_cookies", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn login_then_logout_clears_session_and_cookies() {
+        let mut server = mockito::Server::new();
+        let db = open_in_memory().unwrap();
+        let auth = AuthClient::new(Arc::clone(&db)).unwrap();
+        assert_eq!(auth.access_token().unwrap(), None);
+
+        let _login = login_mock(&mut server, "tok");
+        let outcome = auth.login(&server.url(), "me@example.test", "pw").unwrap();
+        assert_eq!(outcome.email, "me@example.test");
+        assert_eq!(outcome.access_exp_ms, None);
+        assert_eq!(auth.access_token().unwrap().as_deref(), Some("tok"));
+        assert_eq!(cookie_count(&db), 1);
+
+        // The server failing the logout must still sign out locally.
+        let logout = server
+            .mock("GET", "/api/v1/account/logout")
+            .with_status(500)
+            .create();
+        assert!(auth.logout(&server.url()).is_err());
+        logout.assert();
+        assert_eq!(auth.access_token().unwrap(), None);
+        assert_eq!(cookie_count(&db), 0);
+    }
+
+    #[test]
+    fn clear_local_session_signs_out_without_the_server() {
+        let mut server = mockito::Server::new();
+        let db = open_in_memory().unwrap();
+        let auth = AuthClient::new(Arc::clone(&db)).unwrap();
+        let _login = login_mock(&mut server, "tok");
+        auth.login(&server.url(), "me@example.test", "pw").unwrap();
+        auth.clear_local_session();
+        assert_eq!(auth.current_session().unwrap(), None);
+        assert_eq!(cookie_count(&db), 0);
+    }
+
+    #[test]
+    fn invalid_server_url_is_a_transport_error() {
+        let auth = AuthClient::new(open_in_memory().unwrap()).unwrap();
+        assert!(matches!(
+            auth.login("not a url", "a", "b"),
+            Err(AuthError::Transport(_))
+        ));
+    }
+
+    #[test]
+    fn expired_set_cookie_deletes_the_stored_cookie() {
+        let db = open_in_memory().unwrap();
+        let url = Url::parse("http://example.test/").unwrap();
+        let jar = PersistentCookieJar::load(Arc::clone(&db)).unwrap();
+        jar.persist_set_cookies(&[HeaderValue::from_static("a=1; Max-Age=600")], &url)
+            .unwrap();
+        assert_eq!(cookie_count(&db), 1);
+        // A past `Expires` deletes it.
+        jar.persist_set_cookies(
+            &[HeaderValue::from_static(
+                "a=; Expires=Thu, 01 Jan 1970 00:00:01 GMT",
+            )],
+            &url,
+        )
+        .unwrap();
+        assert_eq!(cookie_count(&db), 0);
+        // `Max-Age=0` deletes it too, even with a future `Expires`.
+        jar.persist_set_cookies(&[HeaderValue::from_static("b=2; Max-Age=600")], &url)
+            .unwrap();
+        assert_eq!(cookie_count(&db), 1);
+        jar.persist_set_cookies(
+            &[HeaderValue::from_static(
+                "b=; Max-Age=0; Expires=Fri, 01 Jan 2100 00:00:00 GMT",
+            )],
+            &url,
+        )
+        .unwrap();
+        assert_eq!(cookie_count(&db), 0);
+        // No headers: nothing to do.
+        jar.persist_set_cookies(&[], &url).unwrap();
+    }
+
+    #[test]
+    fn unreadable_set_cookie_headers_are_skipped() {
+        let db = open_in_memory().unwrap();
+        let url = Url::parse("http://example.test/").unwrap();
+        let jar = PersistentCookieJar::load(Arc::clone(&db)).unwrap();
+        let headers = [
+            HeaderValue::from_bytes(b"a=\xff").unwrap(),
+            HeaderValue::from_static("no-equals-sign"),
+        ];
+        jar.persist_set_cookies(&headers, &url).unwrap();
+        assert_eq!(cookie_count(&db), 0);
+    }
+
+    #[test]
+    fn cookie_store_trait_persists_and_replays() {
+        let db = open_in_memory().unwrap();
+        let url = Url::parse("http://example.test/").unwrap();
+        let jar = PersistentCookieJar::load(Arc::clone(&db)).unwrap();
+        let header = HeaderValue::from_static("sid=xyz; SameSite=Lax");
+        jar.set_cookies(&mut std::iter::once(&header), &url);
+        assert_eq!(cookie_count(&db), 1);
+        assert_eq!(jar.cookies(&url).unwrap().to_str().unwrap(), "sid=xyz");
+    }
+
+    #[test]
+    fn stored_cookie_captures_attributes() {
+        let url = Url::parse("https://example.test/").unwrap();
+        for (raw, expected) in [
+            ("a=1; SameSite=Strict", "Strict"),
+            ("a=1; SameSite=Lax", "Lax"),
+            ("a=1; SameSite=None", "None"),
+        ] {
+            let cookie = Cookie::parse_encoded(raw).unwrap();
+            let stored = StoredCookie::from_parsed(&cookie, &url);
+            assert_eq!(stored.same_site.as_deref(), Some(expected));
+            assert_eq!(stored.domain, "example.test");
+            assert_eq!(stored.path, "/");
+        }
+        let cookie = Cookie::parse_encoded(
+            "a=1; Domain=.other.test; Path=/x; Expires=Wed, 21 Oct 2065 07:28:00 GMT",
+        )
+        .unwrap();
+        let stored = StoredCookie::from_parsed(&cookie, &url);
+        assert_eq!(stored.domain, "other.test");
+        assert_eq!(stored.path, "/x");
+        assert_eq!(stored.expires_ms, Some(3_023_335_680_000));
+    }
+
+    #[test]
+    fn stored_cookie_header_includes_every_attribute() {
+        let stored = StoredCookie {
+            domain: "example.test".into(),
+            path: "/".into(),
+            name: "a".into(),
+            value: "1".into(),
+            expires_ms: Some(now_ms() + 60_000),
+            secure: true,
+            http_only: true,
+            same_site: Some("Strict".into()),
+        };
+        let (header, url) = stored.to_cookie_header().unwrap();
+        assert!(header.starts_with("a=1; Path=/; Domain=example.test; Max-Age="));
+        assert!(header.ends_with("; Secure; HttpOnly; SameSite=Strict"));
+        assert_eq!(url.as_str(), "https://example.test/");
+
+        let no_domain = StoredCookie {
+            domain: String::new(),
+            ..stored
+        };
+        assert!(no_domain.to_cookie_header().is_none());
+    }
+
+    #[test]
+    fn load_skips_rows_without_a_domain() {
+        let db = open_in_memory().unwrap();
+        db.lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO http_cookies(domain, path, name, value, expires_ms, secure, http_only, same_site)
+                 VALUES('', '/', 'a', '1', NULL, 0, 0, NULL)",
+                [],
+            )
+            .unwrap();
+        let jar = PersistentCookieJar::load(Arc::clone(&db)).unwrap();
+        assert!(
+            jar.cookies(&Url::parse("http://example.test/").unwrap())
+                .is_none()
         );
     }
 }

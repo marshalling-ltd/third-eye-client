@@ -109,6 +109,7 @@ cat > "$APPDIR/$EXECUTABLE_NAME.desktop" << 'EOF'
 [Desktop Entry]
 Type=Application
 Name=Third Eye
+Comment=Map, telemetry and live video for Third Eye devices
 Exec=third-eye-client
 Icon=logo
 StartupWMClass=third-eye-client
@@ -135,8 +136,19 @@ APPIMAGE_PATH="$ROOT_DIR/target/$EXECUTABLE_NAME-linux-x64.AppImage"
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" "$APPDIR" "$APPIMAGE_PATH"
 chmod +x "$APPIMAGE_PATH"
 
+# ---------------------------------------------------------------------------
+# Create .deb
+# ---------------------------------------------------------------------------
+
+DEB_PATH="$ROOT_DIR/target/$EXECUTABLE_NAME-linux-$(dpkg --print-architecture).deb"
+DEB_ARGS=("$BINARY_SOURCE" "$DEB_PATH")
+[[ -n "$FFMPEG_SOURCE" ]] && DEB_ARGS+=("$FFMPEG_SOURCE")
+"$ROOT_DIR/scripts/build_deb.sh" "${DEB_ARGS[@]}"
+
 echo ""
 echo "Done."
 echo "  AppImage: $APPIMAGE_PATH"
+echo "  Debian:   $DEB_PATH"
 echo ""
-echo "Make it executable and run: chmod +x $APPIMAGE_PATH && $APPIMAGE_PATH"
+echo "Run the AppImage: $APPIMAGE_PATH"
+echo "Or install the package: sudo apt install $DEB_PATH"
