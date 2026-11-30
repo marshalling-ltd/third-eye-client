@@ -15,12 +15,12 @@ Contributions are welcome. The project is open source under GPL-3.0-only, and th
 
 ## 2. Set up your machine
 
-Follow [Building and testing](building.md#prerequisites), then check that everything works:
+Follow [Building and testing](building.md#run-from-source), then check that everything works:
 
 ```sh
 make requirements   # one-time tool setup
 cargo run           # start the app
-make check          # lint and full test run
+make check          # lint, full test run and strict docs build
 ```
 
 No ROV at hand? Use the [ROV simulator](simulator.md).

@@ -69,7 +69,7 @@ Contributions are welcome. In short:
    ```sh
    make requirements   # one-time tool setup (Rust nightly and cargo tools)
    cargo run           # start the app
-   make check          # fmt, clippy, audit, deny, typos and the full test run
+   make check          # fmt, clippy, audit, deny, typos, the full test run and the strict docs build
    ```
 
 3. **Branch** off `upstream/master`, make a focused change with tests, run `make check`, push to your fork and **open a pull request** against `master`.

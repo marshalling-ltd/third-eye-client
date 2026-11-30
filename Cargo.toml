@@ -25,7 +25,7 @@ path = "src/bin/forwarder_probe.rs"
 required-features = ["test-tools"]
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 base64 = "0.23.1"
 cookie = "0.18"
 directories = "6"
@@ -39,7 +39,7 @@ rusqlite_migration = "2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11"
-slint = { version = "1.18.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg"] }
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg"] }
 serialport = "4"
 socket2 = { version = "0.6", features = ["all"] }
 third-eye-openapi = { package = "openapi", path = "generated" }
@@ -48,7 +48,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 if-addrs = "0.15"
 tiny_http = { version = "0.12", optional = true }
 comfy-table = { version = "7", optional = true, default-features = false }
-webbrowser = "1.2.7"
+webbrowser = "1.2.8"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-location = { version = "0.3.2", default-features = false, features = ["std", "CLLocation", "CLLocationManager"] }
@@ -64,7 +64,7 @@ tokio = { version = "1", features = ["rt", "time", "io-util", "macros"] }
 windows = { version = "0.62", features = ["Devices_Geolocation", "Foundation", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Networking_WinSock"] }
 
 [build-dependencies]
-slint-build = "1.18.1"
+slint-build = "1.19.1"
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 winres = "0.1"

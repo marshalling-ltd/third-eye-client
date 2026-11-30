@@ -2489,10 +2489,10 @@ mod tests {
             port_type: serialport::SerialPortType::Unknown,
         };
         let names = usable_serial_port_names(vec![info("/dev/ttyUSB0"), info("/dev/ttyS0")]);
-        assert!(names.contains(&"/dev/ttyUSB0".to_string()));
+        assert!(names.iter().any(|i| i == "/dev/ttyUSB0"));
         // The kernel's placeholder UARTs only disappear on Linux.
         assert_eq!(
-            names.contains(&"/dev/ttyS0".to_string()),
+            names.iter().any(|i| i == "/dev/ttyS0"),
             !cfg!(target_os = "linux")
         );
     }

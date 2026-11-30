@@ -123,16 +123,21 @@ Project layout:
 |---|---|
 | `src/main.rs` | App entry point: state, UI bindings, callbacks, stream pipeline, ROV link setup |
 | `src/camera.rs` | ROV camera HTTP client (capture, lamp, media list / download / delete) |
+| `src/rtsp_forwarder.rs` | In-process TCP forwarder on `127.0.0.1` that ffmpeg connects to; it opens the real RTSP connection from a socket bound to the ROV interface, plus the ffmpeg input options (`RTSP_INPUT_ARGS`) |
+| `src/recording.rs` | Records the ROV's RTSP stream without re-encoding (`-c copy`) and writes the telemetry timeline as `.srt` and `.telemetry.json` sidecars and an mp4 subtitle track |
+| `src/startup_timing.rs` | Times each step of starting the live stream (ffmpeg spawned, first byte, first frame); used by `forwarder-probe` (feature `test-tools`) |
 | `src/rov_status.rs` | UDP status receiver and packet decoding |
 | `src/nmea.rs` | NMEA-0183 GPS over TCP listen, TCP client and serial / Bluetooth |
 | `src/bt_port.rs` | Naming of Bluetooth GPS devices as `bt://<address> <name>` ports |
+| `src/bt_com.rs` | Windows Bluetooth COM ports: tells the outgoing port (the one that reaches the GPS) from the incoming one by parsing device instance ids; the ids themselves are read in `src/winports.rs` |
+| `src/winports.rs` | Windows only: reads the Bluetooth device entries from Windows that `bt_com.rs` parses |
 | `src/bluez.rs` | Linux Bluetooth link: brings the device up through BlueZ, finds its serial channel over SDP, opens it as an RFCOMM socket |
 | `src/iobt.rs` | macOS Bluetooth link: runs IOBluetooth in a helper process (`--bluetooth-helper`) because it only opens channels from a process's main thread |
 | `src/map.rs` | Slippy-map viewport, tile loading, native location (CoreLocation / Windows) |
 | `src/network.rs` | ROV interface detection and recalibration |
 | `src/ip_location.rs`, `src/update_check.rs`, `src/formatting.rs` | IP geolocation fallback, release-version selection, display helpers |
 | `src/storage/` | `AppStore` facade: config, auth, API session, devices, media, search, tile cache, outbox, migrations |
-| `src/simulator/`, `src/bin/` | ROV simulator and test UDP server (feature `test-tools`) |
+| `src/simulator/`, `src/bin/` | ROV simulator, test UDP server and `forwarder-probe` (compares video direct vs. through the forwarder: time to first frame, frame rate, stalls) (feature `test-tools`) |
 | `ui/` | Slint UI: `app.slint` window, `shell/` top bar, `pages/` stream, map, media, devices, profile |
 | `generated/` | Backend API client generated from the OpenAPI spec (`make open-api`) |
 | `specs/`, `tests/` | Feature specs and integration tests |

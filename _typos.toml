@@ -1,0 +1,4 @@
+# makensis takes defines as /D<NAME>=<value>, so the installer's OUT_FILE define
+# appears as "/DOUT_FILE" in the build docs and typos reads "DOUT" as a misspelling.
+[default.extend-identifiers]
+DOUT_FILE = "DOUT_FILE"

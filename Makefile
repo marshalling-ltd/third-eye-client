@@ -15,7 +15,14 @@ code:
 	@rustup run nightly cargo clippy -- -W clippy::pedantic
 	@rustup run nightly cargo test --doc
 
-check: code nextest
+check: code nextest docs
+
+# Same strict build as .github/workflows/docs.yml, so broken links fail locally first.
+# Phony because a docs/ directory exists and would otherwise make this target a no-op.
+.PHONY: docs
+docs:
+	@echo "third-eye-client: docs (mkdocs --strict)\n"
+	@uv run --with-requirements docs/requirements.txt mkdocs build --strict --site-dir target/mkdocs-site
 
 # --- Test targets ---
 

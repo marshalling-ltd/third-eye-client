@@ -23,6 +23,9 @@ theme:
     primary: white
     accent: indigo
 
+exclude_docs: |
+  agents/
+
 validation:
   links:
     anchors: warn
