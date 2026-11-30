@@ -4,7 +4,7 @@
 
 Every platform needs the same three things: a Rust toolchain, the system libraries the UI and device code link against, and **ffmpeg** for live video. To see the app working without a ROV you also need [`mediamtx`](https://github.com/bluenviron/mediamtx) for the [simulator](simulator.md).
 
-The `Makefile` and CI use the Rust **nightly** toolchain, so install that. The code uses no nightly-only features, and the release installers are built with the runner's default stable toolchain, but nightly is the toolchain the tests run on.
+The `Makefile` and CI use the Rust **nightly** toolchain, so install that. The code uses no nightly-only features, and the release installers are built with the runner's default stable toolchain, but nightly is the toolchain the tests run on. CI pins a dated nightly (`NIGHTLY` in `.github/workflows/ci.yml`) so its build cache survives between runs; bump that date about once a month.
 
 === "🍎 macOS"
 
@@ -65,7 +65,7 @@ The `Makefile` and CI use the Rust **nightly** toolchain, so install that. The c
 
 === "🐧 Linux"
 
-    1. Install the system packages. On Debian and Ubuntu (the list CI uses):
+    1. Install the system packages. On Debian and Ubuntu (the list in `scripts/linux-packages.txt`, which CI and `scripts/build_linux.sh` both read):
 
         ```sh
         sudo apt-get update

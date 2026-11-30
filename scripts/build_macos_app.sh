@@ -42,11 +42,7 @@ ARCH_BINARIES=()
 
 for target in "${TARGETS[@]}"; do
   echo "Building $EXECUTABLE_NAME ($BUILD_PROFILE) for $target..."
-  # .cargo/config.toml sets rustflags = ["-Z", "threads=4"] for fast nightly
-  # dev builds; that flag is rejected by the stable toolchain this packaging
-  # script runs release builds with, so clear it here (release.yml does the
-  # same for its release build steps).
-  RUSTFLAGS="" cargo build "${CARGO_BUILD_ARGS[@]}" --bin "$EXECUTABLE_NAME" --target "$target"
+  cargo build "${CARGO_BUILD_ARGS[@]}" --bin "$EXECUTABLE_NAME" --target "$target"
   bin="$ROOT_DIR/target/$target/$PROFILE_DIR/$EXECUTABLE_NAME"
   if [[ ! -f "$bin" ]]; then
     echo "Error: expected binary not found at $bin" >&2

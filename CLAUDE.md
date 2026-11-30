@@ -10,7 +10,7 @@ The detailed architecture (peers, ports, auth sequence, tables, file-by-file lay
 
 ## Commands
 
-The Makefile and CI use the **nightly** toolchain (`rustup run nightly ...`). Linux builds need the system packages listed in `.github/workflows/ci.yml` (notably `libdbus-1-dev`, `libudev-dev`). Live video needs `ffmpeg` on `PATH`.
+The Makefile and CI use the **nightly** toolchain (`rustup run nightly ...`); CI pins a dated nightly via `NIGHTLY` in `.github/workflows/ci.yml`, bumped about monthly. Linux builds need the system packages listed in `scripts/linux-packages.txt` (shared by CI and `scripts/build_linux.sh`; notably `libdbus-1-dev`, `libudev-dev`). Live video needs `ffmpeg` on `PATH`.
 
 ```sh
 cargo run                                   # run the app

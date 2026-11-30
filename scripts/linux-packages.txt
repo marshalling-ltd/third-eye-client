@@ -1,0 +1,17 @@
+# Debian/Ubuntu system packages needed to build third-eye-client.
+# Single source of truth: read by scripts/build_linux.sh, ci.yml and release.yml.
+# One package per line; lines starting with # are ignored.
+libwayland-dev
+libxkbcommon-dev
+libx11-dev
+libxcb1-dev
+libxcb-render0-dev
+libxcb-shape0-dev
+libxcb-xfixes0-dev
+libfontconfig-dev
+libegl1-mesa-dev
+libgl1-mesa-dev
+libudev-dev
+libdbus-1-dev
+pkg-config
+build-essential

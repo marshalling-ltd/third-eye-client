@@ -8,6 +8,10 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Pinned nightly: a floating `nightly` changes rustc daily, which changes the
+  # Swatinem/rust-cache key and forces a full rebuild. Bump the date about once
+  # a month (first check that rustfmt, clippy and llvm-tools exist for it).
+  NIGHTLY: nightly-2026-11-30
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -20,18 +24,14 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install nightly --profile minimal
-          rustup default nightly
-          rustup component add rustfmt clippy
+          rustup toolchain install ${{ env.NIGHTLY }} --profile minimal --component rustfmt,clippy
+          rustup default ${{ env.NIGHTLY }}
 
       - name: Install system dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y \
-            libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libfontconfig-dev libegl1-mesa-dev libgl1-mesa-dev \
-            libudev-dev libdbus-1-dev pkg-config build-essential
+          grep -vE '^[[:space:]]*(#|$)' scripts/linux-packages.txt \
+            | xargs sudo apt-get install -y
 
       - uses: Swatinem/rust-cache@v2
 
@@ -65,25 +65,24 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install nightly --profile minimal
-          rustup default nightly
+          rustup toolchain install ${{ env.NIGHTLY }} --profile minimal
+          rustup default ${{ env.NIGHTLY }}
 
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y \
-            libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libfontconfig-dev libegl1-mesa-dev libgl1-mesa-dev \
-            libudev-dev libdbus-1-dev pkg-config build-essential
+          grep -vE '^[[:space:]]*(#|$)' scripts/linux-packages.txt \
+            | xargs sudo apt-get install -y
 
       - uses: Swatinem/rust-cache@v2
         with:
           cache-all-crates: "true"
 
-      - name: Install cargo-nextest
-        run: cargo install cargo-nextest --locked
+      - name: Install cargo-nextest (prebuilt)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
 
       - name: cargo nextest run
         run: cargo nextest run
@@ -99,27 +98,23 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install nightly --profile minimal
-          rustup default nightly
+          rustup toolchain install ${{ env.NIGHTLY }} --profile minimal --component llvm-tools-preview
+          rustup default ${{ env.NIGHTLY }}
 
       - name: Install system dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y \
-            libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libfontconfig-dev libegl1-mesa-dev libgl1-mesa-dev \
-            libudev-dev libdbus-1-dev pkg-config build-essential
+          grep -vE '^[[:space:]]*(#|$)' scripts/linux-packages.txt \
+            | xargs sudo apt-get install -y
 
       - uses: Swatinem/rust-cache@v2
         with:
           cache-all-crates: "true"
 
-      - name: Install tools
-        run: |
-          rustup component add llvm-tools-preview
-          cargo install cargo-llvm-cov --locked
-          cargo install cargo-nextest --locked
+      - name: Install tools (prebuilt)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov,cargo-nextest
 
       - name: Generate coverage
         run: cargo llvm-cov --lcov --output-path lcov.info nextest

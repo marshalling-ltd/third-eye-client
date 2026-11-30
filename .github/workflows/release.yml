@@ -53,8 +53,6 @@ jobs:
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Build universal binary
-        env:
-          RUSTFLAGS: ""
         run: |
           cargo build --release --bin third-eye-client --target aarch64-apple-darwin
           cargo build --release --bin third-eye-client --target x86_64-apple-darwin
@@ -168,8 +166,6 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Build
-        env:
-          RUSTFLAGS: ""
         run: cargo build --release --bin third-eye-client
 
       - name: Stage package
@@ -222,28 +218,10 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y \
-            libwayland-dev \
-            libxkbcommon-dev \
-            libx11-dev \
-            libxcb1-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libfontconfig-dev \
-            libegl1-mesa-dev \
-            libgl1-mesa-dev \
-            pkg-config \
-            build-essential
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libudev-dev libdbus-1-dev
+          grep -vE '^[[:space:]]*(#|$)' scripts/linux-packages.txt \
+            | xargs sudo apt-get install -y
 
       - name: Build
-        env:
-          RUSTFLAGS: ""
         run: cargo build --release --bin third-eye-client
 
       - name: Download ffmpeg

@@ -26,8 +26,17 @@ fi
 # System dependencies
 # ---------------------------------------------------------------------------
 
+# The package list is shared with ci.yml and release.yml so the three cannot
+# drift apart.
+PKG_LIST="$ROOT_DIR/scripts/linux-packages.txt"
+if [[ ! -f "$PKG_LIST" ]]; then
+  echo "Error: package list not found at $PKG_LIST" >&2
+  exit 1
+fi
+mapfile -t REQUIRED_PKGS < <(grep -vE '^[[:space:]]*(#|$)' "$PKG_LIST")
+
 MISSING_PKGS=()
-for pkg in libwayland-dev libxkbcommon-dev libx11-dev libfontconfig-dev libdbus-1-dev pkg-config; do
+for pkg in "${REQUIRED_PKGS[@]}"; do
   if ! dpkg -s "$pkg" >/dev/null 2>&1; then
     MISSING_PKGS+=("$pkg")
   fi
@@ -36,20 +45,7 @@ done
 if [[ ${#MISSING_PKGS[@]} -gt 0 ]]; then
   echo "Installing missing system packages: ${MISSING_PKGS[*]}"
   sudo apt-get update -qq
-  sudo apt-get install -y \
-    libwayland-dev \
-    libxkbcommon-dev \
-    libx11-dev \
-    libxcb1-dev \
-    libxcb-render0-dev \
-    libxcb-shape0-dev \
-    libxcb-xfixes0-dev \
-    libfontconfig-dev \
-    libdbus-1-dev \
-    libegl1-mesa-dev \
-    libgl1-mesa-dev \
-    pkg-config \
-    build-essential
+  sudo apt-get install -y "${MISSING_PKGS[@]}"
 fi
 
 # ---------------------------------------------------------------------------
