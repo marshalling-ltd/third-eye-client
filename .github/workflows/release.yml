@@ -361,6 +361,14 @@ jobs:
           | **Windows** x64 | \`Third.Eye.Client.windows-x64-setup.exe\` | Installs to Program Files, includes ffmpeg |
           | **Linux** x64 | \`Third.Eye.Client.linux-x64.AppImage\` | \`chmod +x\` then run — no install needed. ffmpeg included. |
           | **Debian / Ubuntu** x64 | \`Third.Eye.Client.linux-amd64.deb\` | \`sudo apt install ./Third.Eye.Client.linux-amd64.deb\`. ffmpeg included. |
+
+          ### Install with apt (automatic updates)
+
+          \`\`\`sh
+          curl -fsSL https://marshalling-ltd.github.io/third-eye-client/apt/third-eye.gpg | sudo gpg --dearmor -o /usr/share/keyrings/third-eye.gpg
+          echo "deb [signed-by=/usr/share/keyrings/third-eye.gpg] https://marshalling-ltd.github.io/third-eye-client/apt stable main" | sudo tee /etc/apt/sources.list.d/third-eye.list
+          sudo apt update && sudo apt install third-eye-client
+          \`\`\`
           EOF
           )"
 
@@ -417,3 +425,63 @@ jobs:
             artifacts/Third.Eye.Client.windows-x64-setup.exe \
             artifacts/Third.Eye.Client.linux-x64.AppImage \
             artifacts/Third.Eye.Client.linux-amd64.deb
+
+  # ---------------------------------------------------------------------------
+  # apt repository — tagged releases only, served by GitHub Pages under /apt
+  #
+  # The repo lives on the `apt-repo` branch, rewritten as a single orphan
+  # commit each time so old .debs don't pile up in history. The docs workflow
+  # copies that branch into the Pages site, so it is re-run at the end.
+  # ---------------------------------------------------------------------------
+  publish-apt:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    concurrency:
+      group: apt-repo
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-deb
+          path: artifacts/
+
+      - name: Fetch current apt repository
+        run: |
+          mkdir apt-repo
+          if git ls-remote --exit-code --heads origin apt-repo >/dev/null; then
+            git fetch --depth 1 origin apt-repo
+            git archive FETCH_HEAD | tar -x -C apt-repo
+          fi
+
+      - name: Add package and sign indexes
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev apt-utils gnupg
+          bash scripts/publish_apt.sh apt-repo artifacts/Third.Eye.Client.linux-amd64.deb
+
+      - name: Push apt-repo branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd apt-repo
+          git init -q -b apt-repo
+          git add -A
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "apt: ${GITHUB_REF#refs/tags/} (${GITHUB_SHA::7})"
+          git push --force -q \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" apt-repo
+
+      - name: Redeploy Pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run docs.yml --ref master

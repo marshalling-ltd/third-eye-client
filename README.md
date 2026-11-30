@@ -52,6 +52,14 @@ For development without hardware there is a [`chasing-simulator`](https://marsha
 
 Download the installer for your platform from the [Releases page](https://github.com/marshalling-ltd/third-eye-client/releases): `.dmg` (macOS), NSIS installer (Windows) or `.AppImage` (Linux).
 
+On Debian and Ubuntu, install from the signed apt repository to get updates with `apt upgrade`:
+
+```sh
+curl -fsSL https://marshalling-ltd.github.io/third-eye-client/apt/third-eye.gpg | sudo gpg --dearmor -o /usr/share/keyrings/third-eye.gpg
+echo "deb [signed-by=/usr/share/keyrings/third-eye.gpg] https://marshalling-ltd.github.io/third-eye-client/apt stable main" | sudo tee /etc/apt/sources.list.d/third-eye.list
+sudo apt update && sudo apt install third-eye-client
+```
+
 ## 🤝 Contributing
 
 Contributions are welcome. In short:

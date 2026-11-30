@@ -39,6 +39,18 @@ jobs:
       - name: Build site
         run: mkdocs build --strict
 
+      # The signed apt repository (see scripts/publish_apt.sh) is kept on the
+      # apt-repo branch and served from the same Pages site under /apt.
+      - name: Add apt repository
+        run: |
+          if git ls-remote --exit-code --heads origin apt-repo >/dev/null; then
+            git fetch --depth 1 origin apt-repo
+            mkdir -p site/apt
+            git archive FETCH_HEAD | tar -x -C site/apt
+          else
+            echo "No apt-repo branch yet; skipping."
+          fi
+
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
