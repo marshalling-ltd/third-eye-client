@@ -99,19 +99,8 @@ export component TopBar inherits Rectangle {
         padding-bottom: root.content_inset;
         spacing: 0px;
 
-        // --- Branding (left): logo mark only, no wordmark. The app name is
-        // already shown by the OS (macOS derives the menu-bar title from the
-        // bundle info), so repeating it here is redundant chrome. ---
-        Image {
-            horizontal-stretch: 0;
-            // Same box as the action buttons so the logo's top edge lines up
-            // with theirs rather than being centred a few px lower.
-            width: 32px;
-            height: 32px;
-            source: @image-url("../../assets/logo.png");
-            image-fit: contain;
-        }
-
+        // No in-app logo: the OS already shows the app icon in the title bar,
+        // taskbar and dock, so the actions sit alone on the right.
         Rectangle { horizontal-stretch: 1; }
 
         // --- Actions (right), in the same order as the web header. ---

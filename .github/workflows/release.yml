@@ -213,7 +213,10 @@ jobs:
   # Linux — x86_64 AppImage (self-contained, runs on any modern distro)
   # ---------------------------------------------------------------------------
   build-linux:
-    runs-on: ubuntu-latest
+    # Oldest supported LTS: an AppImage only runs on distros whose glibc is at
+    # least as new as the build machine's, so building on 24.04 would lock
+    # out 22.04 users.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
 
@@ -254,6 +257,7 @@ jobs:
           Name=Third Eye
           Exec=third-eye-client
           Icon=logo
+          StartupWMClass=third-eye-client
           Categories=Utility;
           EOF
 
@@ -262,7 +266,7 @@ jobs:
       - name: Create AppImage
         run: |
           curl -fsSL \
-            "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage" \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" \
             -o appimagetool
           chmod +x appimagetool
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 \

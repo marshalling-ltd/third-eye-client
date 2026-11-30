@@ -5581,6 +5581,18 @@ fn main() -> Result<()> {
     }
 
     let ui = AppWindow::new().context("failed to initialize Slint window")?;
+    // Linux taskbars take the icon from the .desktop file matching the app
+    // id, not from the window, so set the id and install a matching entry.
+    // The window is only shown by `ui.run()`, so this is early enough.
+    #[cfg(target_os = "linux")]
+    {
+        if let Err(err) = slint::set_xdg_app_id(third_eye_client::desktop_entry::APP_ID) {
+            eprintln!("third-eye-client: failed to set app id ({err})");
+        }
+        if let Err(err) = third_eye_client::desktop_entry::install() {
+            eprintln!("third-eye-client: failed to install desktop entry ({err})");
+        }
+    }
     ui.window().set_maximized(true);
     let store = Rc::new(match AppStore::open() {
         Ok(store) => store,

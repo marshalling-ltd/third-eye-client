@@ -111,6 +111,7 @@ Type=Application
 Name=Third Eye
 Exec=third-eye-client
 Icon=logo
+StartupWMClass=third-eye-client
 Categories=Utility;
 EOF
 

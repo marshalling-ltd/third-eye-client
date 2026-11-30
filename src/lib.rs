@@ -19,6 +19,8 @@ pub mod bluez;
 pub mod bt_com;
 pub mod bt_port;
 pub mod camera;
+#[cfg(target_os = "linux")]
+pub mod desktop_entry;
 pub mod formatting;
 #[cfg(target_os = "macos")]
 pub mod iobt;
