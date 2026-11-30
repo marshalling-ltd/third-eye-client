@@ -1,0 +1,135 @@
+import { ComboBox, LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// A titled card that groups related fields.
+export component FormSection inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius;
+
+    VerticalLayout {
+        padding: Theme.space-l;
+        spacing: Theme.space-m;
+
+        Text {
+            text: root.title;
+            font-size: Theme.font-section;
+            font-weight: 600;
+        }
+        if root.description != "" : Text {
+            text: root.description;
+            wrap: word-wrap;
+            color: Theme.text-muted;
+            font-size: Theme.font-caption;
+        }
+        @children
+    }
+}
+
+// Six-column grid shared by every form. Place fields with `row`, `col` and
+// `colspan` (6 = full row, 3 = half, 2 = third) so fields in different rows
+// line up on the same column edges.
+export component FormGrid inherits GridLayout {
+    spacing-horizontal: Theme.space-m;
+    spacing-vertical: Theme.space-m;
+}
+
+// Label above an input slot, with optional help text below.
+export component FormField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> help;
+
+    alignment: start;
+    spacing: Theme.space-xs;
+    horizontal-stretch: 1;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        overflow: elide;
+    }
+    @children
+    if root.help != "" : Text {
+        text: root.help;
+        wrap: word-wrap;
+        color: Theme.text-muted;
+        font-size: Theme.font-caption;
+    }
+}
+
+export component TextField inherits FormField {
+    in-out property <string> value;
+    in property <string> placeholder;
+    in property <InputType> input-type: InputType.text;
+
+    LineEdit {
+        text <=> root.value;
+        placeholder-text: root.placeholder;
+        input-type: root.input-type;
+    }
+}
+
+// Whole numbers only (ports, counts, milliseconds). Empty stays allowed so
+// optional settings can be left unset.
+export component NumberField inherits TextField {
+    input-type: InputType.number;
+}
+
+// A fixed set of choices stored as a string. `labels` is what the user sees,
+// `values` is what gets stored; both lists are index-aligned, up to four
+// entries. A stored value that matches none of them is shown as blank and
+// left untouched until the user picks something.
+export component ChoiceField inherits FormField {
+    in property <[string]> labels;
+    in property <[string]> values;
+    in-out property <string> value;
+
+    pure function index-of(v: string) -> int {
+        root.values.length > 0 && v.to-lowercase() == root.values[0].to-lowercase() ? 0
+            : root.values.length > 1 && v.to-lowercase() == root.values[1].to-lowercase() ? 1
+            : root.values.length > 2 && v.to-lowercase() == root.values[2].to-lowercase() ? 2
+            : root.values.length > 3 && v.to-lowercase() == root.values[3].to-lowercase() ? 3
+            : -1
+    }
+
+    changed value => {
+        combo.current-index = root.index-of(root.value);
+    }
+
+    combo := ComboBox {
+        model: root.labels;
+        init => {
+            self.current-index = root.index-of(root.value);
+        }
+        selected => {
+            root.value = root.values[self.current-index];
+        }
+    }
+}
+
+// Label above a read-only value.
+export component ReadOnlyField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+
+    alignment: start;
+    spacing: Theme.space-xs;
+    horizontal-stretch: 1;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+    }
+    Text {
+        text: root.value;
+        color: Theme.text-secondary;
+        font-size: Theme.font-body;
+        overflow: elide;
+    }
+}

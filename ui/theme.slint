@@ -1,0 +1,32 @@
+// Shared design tokens. Pages and components take colours, spacing and type
+// sizes from here instead of writing hex values and pixel sizes inline.
+export global Theme {
+    // Colours
+    out property <color> text-secondary: #c7ccd6;
+    out property <color> text-muted: #8f96a3;
+    out property <color> border: #3f4148;
+    out property <color> surface: #ffffff0a;
+    out property <color> accent: #0a84ff;
+    out property <color> success: #22cc44;
+    out property <color> danger: #ff453a;
+
+    // Spacing scale
+    out property <length> space-xs: 4px;
+    out property <length> space-s: 8px;
+    out property <length> space-m: 12px;
+    out property <length> space-l: 16px;
+    out property <length> space-xl: 24px;
+
+    out property <length> radius: 6px;
+
+    // Type scale
+    out property <length> font-caption: 11px;
+    out property <length> font-label: 12px;
+    out property <length> font-body: 13px;
+    out property <length> font-section: 16px;
+    out property <length> font-title: 20px;
+
+    // Forms stop growing past this width so fields stay scannable on wide
+    // windows.
+    out property <length> form-max-width: 880px;
+}
