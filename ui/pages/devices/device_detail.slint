@@ -1,5 +1,6 @@
 import { Button, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
 import { Theme } from "../../theme.slint";
+import { TextField } from "../../components/form.slint";
 
 // Dedicated create/edit page for a single device. Selecting a row, or
 // "+ Add Device", in DeviceListPage navigates here instead of showing an
@@ -76,10 +77,10 @@ export component DeviceDetailPage inherits VerticalBox {
                 font-size: 24px;
             }
 
-            Text { text: "Name:"; color: Theme.text-muted; font-size: 12px; }
-            LineEdit {
-                text: root.name_draft;
-                placeholder-text: "e.g. Lumbarda";
+            TextField {
+                label: "Name";
+                value: root.name_draft;
+                placeholder: "e.g. Lumbarda";
                 edited(text) => { root.name_changed(text); }
             }
 
@@ -98,72 +99,27 @@ export component DeviceDetailPage inherits VerticalBox {
                 font-size: 11px;
             }
 
-            HorizontalBox {
+            HorizontalLayout {
                 spacing: 8px;
-                VerticalBox {
-                    horizontal-stretch: 2;
-                    spacing: 2px;
-                    Text { text: "ROV host/IP (network.host):"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_host; placeholder-text: "e.g. 192.168.1.88"; }
-                }
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "HTTP API port (optional):"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_http_port; placeholder-text: "default: 80"; }
-                }
+                TextField { horizontal-stretch: 2; label: "ROV host/IP (network.host)"; value <=> root.cfg_host; placeholder: "e.g. 192.168.1.88"; }
+                TextField { horizontal-stretch: 1; label: "HTTP API port (optional)"; value <=> root.cfg_http_port; placeholder: "default: 80"; }
             }
 
-            HorizontalBox {
+            HorizontalLayout {
                 spacing: 8px;
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "RTSP username:"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_rtsp_username; }
-                }
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "RTSP password:"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_rtsp_password; input-type: password; }
-                }
+                TextField { label: "RTSP username"; value <=> root.cfg_rtsp_username; }
+                TextField { label: "RTSP password"; value <=> root.cfg_rtsp_password; input-type: password; }
             }
-            HorizontalBox {
+            HorizontalLayout {
                 spacing: 8px;
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "RTSP port:"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_rtsp_port; placeholder-text: "8554"; }
-                }
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "RTSP transport (tcp/udp):"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_rtsp_transport; }
-                }
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "RTSP reconnect backoff (ms):"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_rtsp_reconnect_backoff_ms; }
-                }
+                TextField { label: "RTSP port"; value <=> root.cfg_rtsp_port; placeholder: "8554"; }
+                TextField { label: "RTSP transport (tcp/udp)"; value <=> root.cfg_rtsp_transport; }
+                TextField { label: "RTSP reconnect backoff (ms)"; value <=> root.cfg_rtsp_reconnect_backoff_ms; }
             }
-            HorizontalBox {
+            HorizontalLayout {
                 spacing: 8px;
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "Camera channel (optional):"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_rtsp_channel; placeholder-text: "optional"; }
-                }
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "Stream profile (optional, 0=main, 1=sub):"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_rtsp_profile; placeholder-text: "optional"; }
-                }
+                TextField { label: "Camera channel (optional)"; value <=> root.cfg_rtsp_channel; placeholder: "optional"; }
+                TextField { label: "Stream profile (optional, 0=main, 1=sub)"; value <=> root.cfg_rtsp_profile; placeholder: "optional"; }
             }
             Text {
                 text: "When set, the RTSP path is built as \"/stream/{channel}/{profile}\". Leave blank to use the RTSP URL's path unchanged.";
@@ -172,57 +128,22 @@ export component DeviceDetailPage inherits VerticalBox {
                 font-size: 11px;
             }
 
-            HorizontalBox {
+            HorizontalLayout {
                 spacing: 8px;
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "Telemetry UDP port:"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_udp_port; }
-                }
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "UDP expected packet id:"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_udp_expected_id; }
-                }
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "UDP expected packet type:"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_udp_expected_type; }
-                }
+                TextField { label: "Telemetry UDP port"; value <=> root.cfg_udp_port; }
+                TextField { label: "UDP expected packet id"; value <=> root.cfg_udp_expected_id; }
+                TextField { label: "UDP expected packet type"; value <=> root.cfg_udp_expected_type; }
             }
 
-            HorizontalBox {
+            HorizontalLayout {
                 spacing: 8px;
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "HTTP connect timeout (ms):"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_http_connect_timeout_ms; }
-                }
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "HTTP request timeout (ms):"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_http_request_timeout_ms; }
-                }
+                TextField { label: "HTTP connect timeout (ms)"; value <=> root.cfg_http_connect_timeout_ms; }
+                TextField { label: "HTTP request timeout (ms)"; value <=> root.cfg_http_request_timeout_ms; }
             }
-            HorizontalBox {
+            HorizontalLayout {
                 spacing: 8px;
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "Capture burst count:"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_capture_burst; }
-                }
-                VerticalBox {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text { text: "Capture format (JPEG/PNG):"; color: Theme.text-muted; font-size: 12px; }
-                    LineEdit { text <=> root.cfg_capture_format; }
-                }
+                TextField { label: "Capture burst count"; value <=> root.cfg_capture_burst; }
+                TextField { label: "Capture format (JPEG/PNG)"; value <=> root.cfg_capture_format; }
             }
 
             Rectangle { height: 1px; background: Theme.border; }

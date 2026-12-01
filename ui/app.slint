@@ -1,5 +1,6 @@
 import { Button, CheckBox, ComboBox, HorizontalBox, LineEdit, Palette, ScrollView, VerticalBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+import { FormField, TextField } from "components/form.slint";
 import { MapTile, MapPage, NearbyPin, AoiShape } from "pages/map_page.slint";
 import { StreamPage } from "pages/stream_page.slint";
 import { MediaRow, MediaPage } from "pages/media_page.slint";
@@ -19,6 +20,9 @@ export component AppWindow inherits Window {
     min-height: 400px;
 
     in-out property <int> active_screen: 0;
+    // Which Profile section is showing; kept here because ProfilePage is
+    // rebuilt each time the Profile screen opens.
+    property <int> profile_section: 0;
     // Read-only mirror of content_panel's actual laid-out size, polled from
     // Rust at startup to kick off an initial navigate_map() call when
     // Map is the default screen (see fn main()'s timer). A `changed`
@@ -435,20 +439,8 @@ export component AppWindow inherits Window {
                             color: Theme.text-muted;
                             font-size: 12px;
                         }
-                        Text { text: "TCP listen address (auto-detected, editable):"; }
-                        LineEdit {
-                            text <=> root.nmea_local_ip;
-                            placeholder-text: "e.g. 192.168.43.5";
-                            height: 36px;
-                            vertical-stretch: 0;
-                        }
-                        Text { text: "TCP listen port:"; }
-                        LineEdit {
-                            text <=> root.nmea_gps_port;
-                            placeholder-text: "e.g. 11123";
-                            height: 36px;
-                            vertical-stretch: 0;
-                        }
+                        TextField { label: "TCP listen address (auto-detected, editable)"; value <=> root.nmea_local_ip; placeholder: "e.g. 192.168.43.5"; vertical-stretch: 0; }
+                        TextField { label: "TCP listen port"; value <=> root.nmea_gps_port; placeholder: "e.g. 11123"; vertical-stretch: 0; }
                     }
 
                     // --- Connect to Server mode fields ---
@@ -460,20 +452,8 @@ export component AppWindow inherits Window {
                             color: Theme.text-muted;
                             font-size: 12px;
                         }
-                        Text { text: "Phone server IP address:"; }
-                        LineEdit {
-                            text <=> root.nmea_server_host;
-                            placeholder-text: "e.g. 192.168.43.1";
-                            height: 36px;
-                            vertical-stretch: 0;
-                        }
-                        Text { text: "Phone server port:"; }
-                        LineEdit {
-                            text <=> root.nmea_server_port;
-                            placeholder-text: "e.g. 8080";
-                            height: 36px;
-                            vertical-stretch: 0;
-                        }
+                        TextField { label: "Phone server IP address"; value <=> root.nmea_server_host; placeholder: "e.g. 192.168.43.1"; vertical-stretch: 0; }
+                        TextField { label: "Phone server port"; value <=> root.nmea_server_port; placeholder: "e.g. 8080"; vertical-stretch: 0; }
                     }
 
                     // --- Bluetooth mode fields ---
@@ -485,24 +465,20 @@ export component AppWindow inherits Window {
                             color: Theme.text-muted;
                             font-size: 12px;
                         }
-                        Text { text: "Detected serial ports (Bluetooth/USB):"; }
-                        ComboBox {
-                            model: root.nmea_serial_port_options;
-                            current-index <=> root.nmea_serial_port_index;
-                            enabled: root.nmea_serial_port_options.length > 0;
-                            height: 36px;
+                        FormField {
+                            label: "Detected serial ports (Bluetooth/USB)";
                             vertical-stretch: 0;
-                            selected(current-value) => {
-                                root.select_nmea_serial_port(current-value);
+                            ComboBox {
+                                model: root.nmea_serial_port_options;
+                                current-index <=> root.nmea_serial_port_index;
+                                enabled: root.nmea_serial_port_options.length > 0;
+                                height: Theme.control-height;
+                                selected(current-value) => {
+                                    root.select_nmea_serial_port(current-value);
+                                }
                             }
                         }
-                        Text { text: "Manual serial-port override (optional):"; }
-                        LineEdit {
-                            text <=> root.nmea_serial_port;
-                            placeholder-text: "COM7";
-                            height: 36px;
-                            vertical-stretch: 0;
-                        }
+                        TextField { label: "Manual serial-port override (optional)"; value <=> root.nmea_serial_port; placeholder: "COM7"; vertical-stretch: 0; }
                         if root.nmea_serial_ports != "" : Text {
                             text: "Detected serial ports (Bluetooth/USB): " + root.nmea_serial_ports + " (device must be powered on to connect)";
                             wrap: word-wrap;
@@ -518,15 +494,7 @@ export component AppWindow inherits Window {
                     // --- Stale timeout ---
                     VerticalBox {
                         spacing: 8px;
-                        Text {
-                            text: "Stale fix timeout (minutes):";
-                        }
-                        LineEdit {
-                            text <=> root.nmea_stale_timeout;
-                            placeholder-text: "10";
-                            height: 36px;
-                            vertical-stretch: 0;
-                        }
+                        TextField { label: "Stale fix timeout (minutes)"; value <=> root.nmea_stale_timeout; placeholder: "10"; vertical-stretch: 0; }
                     }
 
                     // --- Start / Stop ---
@@ -585,9 +553,11 @@ export component AppWindow inherits Window {
             }
 
             // Profile screen: account, Devices List+Detail, and (folded in
-            // now that there's no native menu bar) the Settings tab that
-            // used to be its own top-level Configuration screen.
+            // now that there's no native menu bar) the settings that used
+            // to be their own top-level Configuration screen, all reached
+            // from the page's left section list.
             if root.active_screen == 4 : ProfilePage {
+                section <=> root.profile_section;
                 auth_is_signed_in: root.auth_is_signed_in;
                 auth_signed_in_as: root.auth_signed_in_as;
                 auth_status_text: root.auth_status_text;

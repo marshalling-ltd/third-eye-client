@@ -2290,9 +2290,14 @@ fn apply_map_runtime_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
     apply_stream_and_rov_runtime_to_ui(ui, state);
 }
 
+/// Plain text shown over the video while the stream starts up.
+const STREAM_WAITING_TEXT: &str = "Waiting for video from the ROV...";
+
 /// The stream status to show. While no frame has arrived, a forwarder that
 /// could not reach the ROV is the most useful thing to say: otherwise the
-/// user only sees ffmpeg's generic "Stream ended".
+/// user only sees ffmpeg's generic "Stream ended". The ffmpeg side (start-up
+/// notes, its stderr lines, decode hiccups) is hidden behind a plain
+/// "waiting" message, so the user only sees what the app is waiting for.
 fn stream_status_for_display(
     status: &str,
     frames_received: u64,
@@ -2300,7 +2305,15 @@ fn stream_status_for_display(
 ) -> String {
     match forwarder_error {
         Some(error) if frames_received == 0 => format!("Could not reach the ROV: {error}"),
-        _ => status.to_owned(),
+        _ if status.starts_with("Failed to start stream") => {
+            "Could not start the video. Press Recalibrate ROV Network to try again.".to_owned()
+        }
+        _ => match status {
+            "" | "Stream stopped." | "Stream ended." | "Waiting for the ROV connection..." => {
+                status.to_owned()
+            }
+            _ => STREAM_WAITING_TEXT.to_owned(),
+        },
     }
 }
 
@@ -6087,7 +6100,29 @@ mod tests {
             stream_status_for_display("Stream ended.", 5, error),
             "Stream ended."
         );
-        assert_eq!(stream_status_for_display("Streaming", 0, None), "Streaming");
+        assert_eq!(
+            stream_status_for_display("Stream ended.", 0, None),
+            "Stream ended."
+        );
+    }
+
+    #[test]
+    fn ffmpeg_details_are_hidden_behind_a_waiting_message() {
+        for status in [
+            "Embedded stream started via ffmpeg at /usr/bin/ffmpeg.",
+            "Streaming started. Waiting for frames...",
+            "ffmpeg: [rtsp @ 0x55] method DESCRIBE failed: 404 Not Found",
+            "JPEG decode failed: bad marker",
+        ] {
+            assert_eq!(
+                stream_status_for_display(status, 0, None),
+                super::STREAM_WAITING_TEXT
+            );
+        }
+        assert_eq!(
+            stream_status_for_display("Failed to start stream: ffmpeg not found", 0, None),
+            "Could not start the video. Press Recalibrate ROV Network to try again."
+        );
     }
 
     #[test]

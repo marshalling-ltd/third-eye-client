@@ -212,14 +212,8 @@ export component StreamPage inherits Rectangle {
         status-box := VerticalBox {
             padding: 8px;
             spacing: 3px;
-            Text {
-                text: "STREAM";
-                color: root.stream_is_active
-                    ? (root.has_stream_image ? Theme.hud-ok : Theme.hud-warn)
-                    : Theme.hud-bad;
-                font-size: 12px;
-                font-weight: 700;
-            }
+            // No STREAM row: the stream's state already shows as text over
+            // the video itself.
             Text {
                 text: "DATA";
                 color: root.has_rov_status
