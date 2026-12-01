@@ -2,29 +2,34 @@ import { AboutSlint, Button, CheckBox, HorizontalBox, LineEdit, ScrollView, Vert
 import { DeviceRow, DeviceListPage } from "../devices/device_list.slint";
 import { DeviceDetailPage } from "../devices/device_detail.slint";
 import { Theme } from "../../theme.slint";
+import { TextField } from "../../components/form.slint";
 
-// A single tab in the Devices / Settings segmented control below the
-// account header. Mirrors the pill-style selector already used for the
-// GPS protocol / connection-mode pickers on the GPS page.
-component ProfileTab inherits Rectangle {
+// One entry in the profile page's left section list (mockup
+// 06-profile-settings.svg): the selected entry gets a raised background
+// and an accent bar on its left edge.
+component SectionNavItem inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
     callback activated();
 
-    horizontal-stretch: 1;
-    height: 36px;
-    border-radius: 6px;
-    border-width: root.active ? 2px : 1px;
-    border-color: root.active ? Theme.accent : Theme.border;
-    background: root.active ? #0a84ff18 : (touch.has-hover ? Theme.hover : Theme.surface-input);
+    height: 34px;
+    border-radius: Theme.radius;
+    background: root.active ? Theme.surface-raised : (touch.has-hover ? Theme.hover : transparent);
     animate background { duration: 100ms; }
 
+    if root.active : Rectangle {
+        x: 0px;
+        width: 3px;
+        height: parent.height;
+        background: Theme.accent-nav;
+    }
+
     Text {
+        x: 16px;
         text: root.label;
-        font-size: 13px;
-        font-weight: root.active ? 700 : 400;
+        font-size: Theme.font-body;
+        font-weight: root.active ? 600 : 400;
         color: root.active ? Theme.text-primary : Theme.text-muted;
-        horizontal-alignment: center;
         vertical-alignment: center;
     }
 
@@ -33,38 +38,60 @@ component ProfileTab inherits Rectangle {
     }
 }
 
-// A labeled input row: small muted label above a LineEdit, matching the
-// style already established in device_detail.slint.
-component SettingsField inherits VerticalBox {
-    in property <string> label;
-    in property <string> placeholder;
-    in-out property <string> value;
-    horizontal-stretch: 1;
-    spacing: 2px;
-    Text { text: root.label; color: Theme.text-muted; font-size: 12px; }
-    LineEdit {
-        text <=> root.value;
-        placeholder-text: root.placeholder;
+// A rounded card holding one section's content: a title, an optional
+// muted description, then whatever the section puts inside it.
+component SettingsCard inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    background: Theme.surface;
+
+    VerticalBox {
+        padding: 20px;
+        spacing: 10px;
+        Text { text: root.title; font-size: Theme.font-section; font-weight: 700; }
+        if root.description != "" : Text {
+            text: root.description;
+            wrap: word-wrap;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+        }
+        @children
     }
 }
 
-// Section heading used throughout the Settings tab: a divider followed by
-// a title, matching the visual rhythm of device_detail.slint's sections.
-component SettingsSectionHeader inherits VerticalBox {
-    in property <string> title;
-    spacing: 8px;
-    Rectangle { height: 1px; background: Theme.border; }
-    Text { text: root.title; font-size: 16px; font-weight: 700; }
-}
+// Labeled inputs use the shared TextField (components/form.slint) so every
+// screen's label sits the same distance above its box.
+component SettingsField inherits TextField {}
 
-// Profile page: account header (avatar + sign in/out), a Devices / Settings
-// tab toggle, and either the Devices List+Detail flow or the app's
-// RTSP/ROV/update Settings (formerly a standalone top-level Configuration
-// screen, folded in here since there's no native menu bar to reach it from
-// anymore). Devices and Settings intentionally live under Profile rather
-// than as their own top-level workspace sections, since they're per-account
-// / per-install resources rather than workspace views like Map/Stream/Media.
+// Profile page (mockup 06-profile-settings.svg): a section list on the
+// left and the selected section's content on the right. It holds the
+// account, the Devices List+Detail flow, and every app setting (formerly a
+// standalone Configuration screen). Devices and settings live under
+// Profile rather than as top-level workspace sections, since they're
+// per-account / per-install resources rather than workspace views like
+// Map/Stream/Media.
+//
+// To add a section: append its title to `sections` and add an
+// `if root.section == <index>` block below.
 export component ProfilePage inherits VerticalBox {
+    // Index into `sections` of the section that's showing. in-out so the
+    // app window can keep it while the user moves between screens.
+    in-out property <int> section: 0;
+    out property <[string]> sections: [
+        "Account",
+        "Devices",
+        "Server",
+        "Video and ROV",
+        "Offline map tiles",
+        "Appearance",
+        "Application updates",
+        "ROV network",
+    ];
+
     // --- Account ---
     in property <bool> auth_is_signed_in: false;
     in property <string> auth_signed_in_as;
@@ -153,366 +180,376 @@ export component ProfilePage inherits VerticalBox {
     // a UI concern, not synced to Rust.
     property <bool> device_detail_open: false;
     property <bool> device_is_new: false;
-    // Which top-level tab is showing: Devices (list/detail, default) or
-    // Settings. Purely a UI concern, not synced to Rust.
-    property <bool> settings_active: false;
 
-    padding: 14px;
-    spacing: 14px;
+    padding: 24px;
+    spacing: 16px;
 
-    // --- Account header ---
-    HorizontalBox {
-        spacing: 12px;
+    Text {
+        text: "Profile";
+        font-size: 22px;
+        font-weight: 700;
         vertical-stretch: 0;
+    }
 
-        Rectangle {
-            width: 56px;
-            height: 56px;
-            border-radius: 28px;
-            background: root.auth_is_signed_in ? #0a84ff33 : Theme.border;
-            border-width: 1px;
-            border-color: root.auth_is_signed_in ? Theme.accent : Theme.border-strong;
+    HorizontalBox {
+        padding: 0px;
+        spacing: 24px;
+        vertical-stretch: 1;
 
-            Text {
-                text: root.auth_avatar_text;
-                font-size: 20px;
-                font-weight: 700;
-                color: Theme.text-primary;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-
+        // --- Left: the section list ---
         VerticalBox {
-            horizontal-stretch: 1;
+            width: 200px;
+            padding: 0px;
             spacing: 2px;
-            Text {
-                text: root.auth_is_signed_in ? root.auth_signed_in_as : "Not signed in";
-                font-size: 18px;
+            for title[i] in root.sections : SectionNavItem {
+                label: title;
+                active: i == root.section;
+                activated => { root.section = i; }
             }
-            Text {
-                text: root.auth_status_text;
-                font-size: 11px;
-                color: Theme.text-muted;
-                wrap: word-wrap;
-            }
+            Rectangle { vertical-stretch: 1; }
         }
 
-        if root.auth_is_signed_in : Button {
-            horizontal-stretch: 0;
-            text: "Sign Out";
-            clicked => { root.sign_out(); }
-        }
-    }
-
-    if !root.auth_is_signed_in : VerticalBox {
-        spacing: 6px;
-        vertical-stretch: 0;
-        Text { text: "Email:"; font-size: 12px; color: Theme.text-muted; }
-        LineEdit { text <=> root.auth_email; }
-        Text { text: "Password:"; font-size: 12px; color: Theme.text-muted; }
-        LineEdit { text <=> root.auth_password; input-type: password; }
-        Button {
-            text: "Sign In";
-            clicked => { root.sign_in(); }
-        }
-    }
-
-    Rectangle { height: 1px; background: Theme.border; vertical-stretch: 0; }
-
-    // --- Devices / Settings tab toggle ---
-    HorizontalBox {
-        spacing: 6px;
-        vertical-stretch: 0;
-        ProfileTab {
-            label: "Devices";
-            active: !root.settings_active;
-            activated => { root.settings_active = false; }
-        }
-        ProfileTab {
-            label: "Settings";
-            active: root.settings_active;
-            activated => { root.settings_active = true; }
-        }
-    }
-
-    // --- Devices: list-only page, or the dedicated create/edit page. ---
-    if !root.settings_active && !root.device_detail_open : DeviceListPage {
-        vertical-stretch: 1;
-        device_rows: root.device_rows;
-        devices_status: root.devices_status;
-        device_action_in_progress: root.device_action_in_progress;
-        device_active_id: root.device_active_id;
-        refresh_devices => { root.refresh_devices(); }
-        open_device(id) => {
-            root.device_is_new = false;
-            root.select_device(id);
-            root.device_detail_open = true;
-        }
-        open_new_device => {
-            root.device_is_new = true;
-            root.new_device_name = "";
-            root.select_device("");
-            root.device_detail_open = true;
-        }
-    }
-
-    if !root.settings_active && root.device_detail_open : DeviceDetailPage {
-        vertical-stretch: 1;
-        is_new: root.device_is_new;
-        device_id: root.device_selected_id;
-        device_category: root.device_selected_category;
-        device_type: root.device_selected_type;
-        device_created_text: root.device_selected_created_text;
-        device_updated_text: root.device_selected_updated_text;
-        device_active: root.device_selected_id != "" && root.device_selected_id == root.device_active_id;
-        device_action_in_progress: root.device_action_in_progress;
-        name_draft: root.device_is_new ? root.new_device_name : root.device_name_draft;
-        cfg_host <=> root.device_cfg_host;
-        cfg_rtsp_username <=> root.device_cfg_rtsp_username;
-        cfg_rtsp_password <=> root.device_cfg_rtsp_password;
-        cfg_rtsp_transport <=> root.device_cfg_rtsp_transport;
-        cfg_rtsp_reconnect_backoff_ms <=> root.device_cfg_rtsp_reconnect_backoff_ms;
-        cfg_rtsp_port <=> root.device_cfg_rtsp_port;
-        cfg_rtsp_channel <=> root.device_cfg_rtsp_channel;
-        cfg_rtsp_profile <=> root.device_cfg_rtsp_profile;
-        cfg_udp_port <=> root.device_cfg_udp_port;
-        cfg_udp_expected_id <=> root.device_cfg_udp_expected_id;
-        cfg_udp_expected_type <=> root.device_cfg_udp_expected_type;
-        cfg_http_connect_timeout_ms <=> root.device_cfg_http_connect_timeout_ms;
-        cfg_http_request_timeout_ms <=> root.device_cfg_http_request_timeout_ms;
-        cfg_http_port <=> root.device_cfg_http_port;
-        cfg_capture_burst <=> root.device_cfg_capture_burst;
-        cfg_capture_format <=> root.device_cfg_capture_format;
-        name_changed(text) => {
-            if (root.device_is_new) {
-                root.new_device_name = text;
-            } else {
-                root.device_name_draft = text;
-            }
-        }
-        back => {
-            root.device_detail_open = false;
-            root.select_device("");
-        }
-        create(name) => {
-            root.create_device(name);
-            root.device_is_new = false;
-        }
-        save(id, name) => { root.save_device_name(id, name); }
-        delete(id) => {
-            root.delete_device(id);
-            root.device_detail_open = false;
-        }
-        set_active(id) => { root.set_active_device(id); }
-        go_live(id) => {
-            root.device_detail_open = false;
-            root.go_live_with_device(id);
-        }
-    }
-
-    // --- Settings: RTSP/ROV/app configuration, moved here from the old
-    // standalone Configuration screen. ---
-    if root.settings_active : ScrollView {
-        vertical-stretch: 1;
-        content-width: self.visible-width;
-
+        // --- Right: the selected section ---
         VerticalBox {
             padding: 0px;
-            spacing: 10px;
+            horizontal-stretch: 1;
 
-            Text { text: "RTSP + ROV Configuration"; font-size: 18px; font-weight: 700; }
-            Text {
-                text: "Set RTSP URLs and ROV HTTP endpoint. These values are used by the Stream and API actions.";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
+            // --- Every section except Devices: cards in a scroll view. ---
+            if root.section != 1 : ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
 
-            SettingsField { label: "RTSP URL:"; value <=> root.rtsp_url; }
-            HorizontalBox {
-                spacing: 8px;
-                Button {
-                    horizontal-stretch: 1;
-                    text: "Use default test RTSP URL";
-                    clicked => { root.use_default_test_rtsp(); }
+                VerticalBox {
+                    padding: 0px;
+                    spacing: 12px;
+
+                    // --- Account ---
+                    if root.section == 0 : SettingsCard {
+                        title: "Account";
+                        description: root.auth_is_signed_in
+                            ? ""
+                            : "Sign in to sync media and upload status. Everything else works offline.";
+
+                        HorizontalBox {
+                            padding: 0px;
+                            spacing: 12px;
+
+                            Rectangle {
+                                width: 56px;
+                                height: 56px;
+                                border-radius: 28px;
+                                background: root.auth_is_signed_in ? #0a84ff33 : Theme.border;
+                                border-width: 1px;
+                                border-color: root.auth_is_signed_in ? Theme.accent : Theme.border-strong;
+
+                                Text {
+                                    text: root.auth_avatar_text;
+                                    font-size: 20px;
+                                    font-weight: 700;
+                                    color: Theme.text-primary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            VerticalBox {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: root.auth_is_signed_in ? root.auth_signed_in_as : "Not signed in";
+                                    font-size: 18px;
+                                }
+                                Text {
+                                    text: root.auth_status_text;
+                                    font-size: 11px;
+                                    color: Theme.text-muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            if root.auth_is_signed_in : Button {
+                                horizontal-stretch: 0;
+                                text: "Sign Out";
+                                clicked => { root.sign_out(); }
+                            }
+                        }
+
+                        if !root.auth_is_signed_in : HorizontalBox {
+                            padding: 0px;
+                            spacing: 12px;
+                            alignment: start;
+                            SettingsField { label: "Email"; placeholder: "you@example.com"; value <=> root.auth_email; }
+                            SettingsField { label: "Password"; value <=> root.auth_password; input-type: password; }
+                            VerticalBox {
+                                padding: 0px;
+                                alignment: end;
+                                Button {
+                                    height: Theme.control-height;
+                                    text: "Sign In";
+                                    primary: true;
+                                    clicked => { root.sign_in(); }
+                                }
+                            }
+                        }
+                    }
+
+                    // --- Server ---
+                    if root.section == 2 : SettingsCard {
+                        title: "Server";
+                        description: "Used to sign in to https://third-eye.marshalling.eu for media syncing and status uploads.";
+                        HorizontalBox {
+                            padding: 0px;
+                            spacing: 12px;
+                            SettingsField { label: "Server URL"; value <=> root.server_base_url; }
+                            VerticalBox {
+                                padding: 0px;
+                                alignment: end;
+                                Button { height: Theme.control-height; text: "Use default"; clicked => { root.use_default_server_base_url(); } }
+                            }
+                        }
+                    }
+
+                    // --- Video and ROV ---
+                    if root.section == 3 : SettingsCard {
+                        title: "Video and ROV";
+                        description: "RTSP URLs and the ROV HTTP endpoint used by Live Stream and the API actions.";
+                        SettingsField { label: "RTSP URL"; value <=> root.rtsp_url; }
+                        HorizontalBox {
+                            padding: 0px;
+                            spacing: 8px;
+                            Button { text: "Use default test RTSP URL"; clicked => { root.use_default_test_rtsp(); } }
+                            Button { text: "Use default ROV RTSP URL"; clicked => { root.use_default_rov_rtsp(); } }
+                        }
+                        HorizontalBox {
+                            padding: 0px;
+                            spacing: 12px;
+                            SettingsField { label: "ROV HTTP API URL"; value <=> root.rov_http_base; }
+                            VerticalBox {
+                                padding: 0px;
+                                alignment: end;
+                                Button { height: Theme.control-height; text: "Use default"; clicked => { root.use_default_rov_http_base(); } }
+                            }
+                        }
+                        HorizontalBox {
+                            padding: 0px;
+                            spacing: 12px;
+                            SettingsField { label: "Telemetry UDP port"; value <=> root.rov_status_udp_port; }
+                            VerticalBox {
+                                padding: 0px;
+                                alignment: end;
+                                HorizontalBox {
+                                    padding: 0px;
+                                    spacing: 8px;
+                                    Button { height: Theme.control-height; text: "Use default (8500)"; clicked => { root.use_default_rov_status_udp_port(); } }
+                                    Button { height: Theme.control-height; text: "Bind to the ROV API host"; clicked => { root.use_host_from_rov_http_base(); } }
+                                }
+                            }
+                        }
+                    }
+
+                    // --- Offline map tiles ---
+                    if root.section == 4 : SettingsCard {
+                        title: "Offline map tiles";
+                        description: "Tiles are saved as you browse and served from disk when there is no internet.";
+                        CheckBox {
+                            text: "Save map tiles for offline use";
+                            checked <=> root.use_saved_map_tiles;
+                        }
+                        SettingsField {
+                            label: "Max cache size (MB)";
+                            value <=> root.max_tile_storage_mb;
+                            enabled: root.use_saved_map_tiles;
+                        }
+                        Text {
+                            text: "Least recently used tiles are deleted first when the cache exceeds this limit. Default 1024 MB (1 GB).";
+                            wrap: word-wrap;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                        if root.tile_cache_size_text != "" : Text {
+                            text: "On disk: " + root.tile_cache_size_text + " of " + root.max_tile_storage_mb + " MB";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                        Rectangle { height: 1px; background: Theme.border-subtle; }
+                        HorizontalBox {
+                            padding: 0px;
+                            spacing: 12px;
+                            SettingsField { label: "OpenStreetMap tile User-Agent"; value <=> root.osm_tile_user_agent; }
+                            VerticalBox {
+                                padding: 0px;
+                                alignment: end;
+                                Button { height: Theme.control-height; text: "Use default"; clicked => { root.use_default_osm_tile_user_agent(); } }
+                            }
+                        }
+                        Text {
+                            text: "Include an app identifier and contact URL/email for OSM tile policy compliance.";
+                            wrap: word-wrap;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                    }
+
+                    // --- Appearance ---
+                    if root.section == 5 : SettingsCard {
+                        title: "Appearance";
+                        CheckBox {
+                            text: "Light theme";
+                            checked <=> root.light_theme;
+                            toggled => { root.light_theme_toggled(self.checked); }
+                        }
+                    }
+
+                    // --- Application updates, plus About ---
+                    if root.section == 6 : SettingsCard {
+                        title: "Application updates";
+                        Text {
+                            text: root.update_available
+                                ? "Installed v" + root.app_version + " \u{00B7} v" + root.update_latest_version + " is available"
+                                : "Installed v" + root.app_version;
+                            color: root.update_available ? Theme.success : Theme.text-secondary;
+                            font-size: 12px;
+                        }
+                        Text {
+                            text: "Running build: " + root.running_build_info;
+                            wrap: word-wrap;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                        HorizontalBox {
+                            padding: 0px;
+                            spacing: 8px;
+                            alignment: start;
+                            Button {
+                                text: root.update_check_in_progress ? "Checking..." : "Check for updates";
+                                enabled: !root.update_check_in_progress;
+                                clicked => { root.check_for_updates(); }
+                            }
+                            Button {
+                                text: "Download update";
+                                enabled: root.update_available;
+                                clicked => { root.download_update(); }
+                            }
+                        }
+                        if root.update_status_text != "" : Text {
+                            text: root.update_status_text;
+                            wrap: word-wrap;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                    }
+                    if root.section == 6 : SettingsCard {
+                        title: "About";
+                        Text { text: "Third Eye v" + root.app_version; font-size: 12px; }
+                        Text { text: "License: " + root.app_license; color: Theme.text-muted; font-size: 12px; }
+                        Text {
+                            text: "Built with Slint, used under the Slint Royalty-Free License.";
+                            wrap: word-wrap;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                        AboutSlint { max-height: 220px; }
+                    }
+
+                    // --- ROV network ---
+                    if root.section == 7 : SettingsCard {
+                        title: "ROV network";
+                        description: "Re-detects whether the ROV (192.168.1.88) is reached over its WiFi or a USB-ethernet cable, and moves telemetry and video onto that link. Nothing is changed on this computer and no admin password is needed.";
+                        HorizontalBox {
+                            padding: 0px;
+                            alignment: start;
+                            Button { text: "Recalibrate ROV network"; clicked => { root.recalibrate_rov_network(); } }
+                        }
+                        if root.rov_info != "" : Text { text: root.rov_info; wrap: word-wrap; font-size: 11px; }
+                        Text { text: "This machine's IP addresses:"; color: Theme.text-muted; font-size: 12px; }
+                        Text { text: root.local_network_info; wrap: word-wrap; font-size: 12px; }
+                        Text {
+                            text: "Point another machine's RTSP/HTTP URL at one of these addresses (plus the right port) to reach a stream or API served from here \u{2014} e.g. a test RTSP server running in Docker on this Mac.";
+                            wrap: word-wrap;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
                 }
-                Button {
-                    horizontal-stretch: 1;
-                    text: "Use default ROV RTSP URL";
-                    clicked => { root.use_default_rov_rtsp(); }
+            }
+
+            // --- Devices: list-only page, or the dedicated create/edit page. ---
+            if root.section == 1 && !root.device_detail_open : DeviceListPage {
+                vertical-stretch: 1;
+                device_rows: root.device_rows;
+                devices_status: root.devices_status;
+                device_action_in_progress: root.device_action_in_progress;
+                device_active_id: root.device_active_id;
+                refresh_devices => { root.refresh_devices(); }
+                open_device(id) => {
+                    root.device_is_new = false;
+                    root.select_device(id);
+                    root.device_detail_open = true;
+                }
+                open_new_device => {
+                    root.device_is_new = true;
+                    root.new_device_name = "";
+                    root.select_device("");
+                    root.device_detail_open = true;
                 }
             }
 
-            SettingsField { label: "ROV HTTP API Base URL:"; value <=> root.rov_http_base; }
-            HorizontalBox {
-                spacing: 8px;
-                Button {
-                    horizontal-stretch: 1;
-                    text: "Use default ROV HTTP API URL";
-                    clicked => { root.use_default_rov_http_base(); }
+            if root.section == 1 && root.device_detail_open : DeviceDetailPage {
+                vertical-stretch: 1;
+                is_new: root.device_is_new;
+                device_id: root.device_selected_id;
+                device_category: root.device_selected_category;
+                device_type: root.device_selected_type;
+                device_created_text: root.device_selected_created_text;
+                device_updated_text: root.device_selected_updated_text;
+                device_active: root.device_selected_id != "" && root.device_selected_id == root.device_active_id;
+                device_action_in_progress: root.device_action_in_progress;
+                name_draft: root.device_is_new ? root.new_device_name : root.device_name_draft;
+                cfg_host <=> root.device_cfg_host;
+                cfg_rtsp_username <=> root.device_cfg_rtsp_username;
+                cfg_rtsp_password <=> root.device_cfg_rtsp_password;
+                cfg_rtsp_transport <=> root.device_cfg_rtsp_transport;
+                cfg_rtsp_reconnect_backoff_ms <=> root.device_cfg_rtsp_reconnect_backoff_ms;
+                cfg_rtsp_port <=> root.device_cfg_rtsp_port;
+                cfg_rtsp_channel <=> root.device_cfg_rtsp_channel;
+                cfg_rtsp_profile <=> root.device_cfg_rtsp_profile;
+                cfg_udp_port <=> root.device_cfg_udp_port;
+                cfg_udp_expected_id <=> root.device_cfg_udp_expected_id;
+                cfg_udp_expected_type <=> root.device_cfg_udp_expected_type;
+                cfg_http_connect_timeout_ms <=> root.device_cfg_http_connect_timeout_ms;
+                cfg_http_request_timeout_ms <=> root.device_cfg_http_request_timeout_ms;
+                cfg_http_port <=> root.device_cfg_http_port;
+                cfg_capture_burst <=> root.device_cfg_capture_burst;
+                cfg_capture_format <=> root.device_cfg_capture_format;
+                name_changed(text) => {
+                    if (root.device_is_new) {
+                        root.new_device_name = text;
+                    } else {
+                        root.device_name_draft = text;
+                    }
                 }
-                Button {
-                    horizontal-stretch: 1;
-                    text: "Use host from ROV HTTP API URL for telemetry UDP bind";
-                    clicked => { root.use_host_from_rov_http_base(); }
+                back => {
+                    root.device_detail_open = false;
+                    root.select_device("");
                 }
-            }
-
-            HorizontalBox {
-                spacing: 8px;
-                SettingsField { label: "ROV telemetry UDP port:"; value <=> root.rov_status_udp_port; }
-                Button {
-                    horizontal-stretch: 0;
-                    text: "Use default (8500)";
-                    clicked => { root.use_default_rov_status_udp_port(); }
+                create(name) => {
+                    root.create_device(name);
+                    root.device_is_new = false;
                 }
-            }
-
-            SettingsField { label: "OpenStreetMap tile User-Agent:"; value <=> root.osm_tile_user_agent; }
-            HorizontalBox {
-                spacing: 8px;
-                Button {
-                    text: "Use default OSM tile User-Agent";
-                    clicked => { root.use_default_osm_tile_user_agent(); }
+                save(id, name) => { root.save_device_name(id, name); }
+                delete(id) => {
+                    root.delete_device(id);
+                    root.device_detail_open = false;
                 }
-            }
-            Text {
-                text: "Include an app identifier and contact URL/email for OSM tile policy compliance.";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
-
-            SettingsSectionHeader { title: "Appearance"; }
-            CheckBox {
-                text: "Light theme";
-                checked <=> root.light_theme;
-                toggled => { root.light_theme_toggled(self.checked); }
-            }
-
-            SettingsSectionHeader { title: "Offline map tiles"; }
-            Text {
-                text: "Cache map tiles to disk for offline use. When enabled, tiles are saved as you browse and served from local storage when no Internet is available.";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
-            CheckBox {
-                text: "Save map tiles for offline use";
-                checked <=> root.use_saved_map_tiles;
-            }
-            VerticalBox {
-                horizontal-stretch: 1;
-                spacing: 2px;
-                Text {
-                    text: "Max tile cache size (MB):";
-                    color: root.use_saved_map_tiles ? Theme.text-muted : Theme.text-disabled;
-                    font-size: 12px;
-                }
-                LineEdit {
-                    text <=> root.max_tile_storage_mb;
-                    enabled: root.use_saved_map_tiles;
+                set_active(id) => { root.set_active_device(id); }
+                go_live(id) => {
+                    root.device_detail_open = false;
+                    root.go_live_with_device(id);
                 }
             }
-            Text {
-                text: "Least recently used tiles are deleted first when the cache exceeds this limit. Default 1024 MB (1 GB).";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
-            if root.tile_cache_size_text != "" : Text {
-                text: "Current tile cache size on disk: " + root.tile_cache_size_text + ".";
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
 
-            SettingsSectionHeader { title: "Application updates"; }
-            Text { text: "Installed version: v" + root.app_version; color: Theme.text-muted; font-size: 12px; }
-            Text {
-                text: "Running build: " + root.running_build_info;
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
-            if root.update_available : Text {
-                text: "Latest available: v" + root.update_latest_version;
-                color: Theme.success;
-                font-size: 12px;
-            }
-            HorizontalBox {
-                spacing: 8px;
-                Button {
-                    horizontal-stretch: 1;
-                    text: root.update_check_in_progress ? "Checking..." : "Check for updates";
-                    enabled: !root.update_check_in_progress;
-                    clicked => { root.check_for_updates(); }
-                }
-                Button {
-                    horizontal-stretch: 1;
-                    text: "Download update";
-                    enabled: root.update_available;
-                    clicked => { root.download_update(); }
-                }
-            }
-            if root.update_status_text != "" : Text {
-                text: root.update_status_text;
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
-
-            SettingsSectionHeader { title: "About"; }
-            Text { text: "Third Eye v" + root.app_version; font-size: 12px; }
-            Text { text: "License: " + root.app_license; color: Theme.text-muted; font-size: 12px; }
-            Text {
-                text: "Built with Slint, used under the Slint Royalty-Free License.";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
-            AboutSlint { max-height: 220px; }
-
-            SettingsSectionHeader { title: "ROV network"; }
-            Button {
-                text: "Recalibrate ROV network";
-                clicked => { root.recalibrate_rov_network(); }
-            }
-            Text {
-                text: "Re-detects whether the ROV (192.168.1.88) is reached over its WiFi or a USB-ethernet cable, and moves telemetry and video onto that link. Nothing is changed on this computer and no admin password is needed.";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
-            if root.rov_info != "" : Text { text: root.rov_info; wrap: word-wrap; font-size: 11px; }
-
-            Text { text: "This machine's IP addresses:"; color: Theme.text-muted; font-size: 12px; }
-            Text {
-                text: root.local_network_info;
-                wrap: word-wrap;
-                font-size: 12px;
-            }
-            Text {
-                text: "Point another machine's RTSP/HTTP URL at one of these addresses (plus the right port) to reach a stream or API served from here \u{2014} e.g. a test RTSP server running in Docker on this Mac.";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
-
-            SettingsSectionHeader { title: "Server"; }
-            Text {
-                text: "Used to sign in to https://third-eye.marshalling.eu for media syncing and status uploads (see account details above).";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
-            SettingsField { label: "Server base URL:"; value <=> root.server_base_url; }
-            Button {
-                text: "Use default server URL";
-                clicked => { root.use_default_server_base_url(); }
-            }
-
-            Rectangle { vertical-stretch: 1; }
         }
     }
 }

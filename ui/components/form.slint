@@ -66,11 +66,16 @@ export component TextField inherits FormField {
     in-out property <string> value;
     in property <string> placeholder;
     in property <InputType> input-type: InputType.text;
+    in property <bool> enabled: true;
+    callback edited(string);
 
     LineEdit {
+        height: Theme.control-height;
         text <=> root.value;
         placeholder-text: root.placeholder;
         input-type: root.input-type;
+        enabled: root.enabled;
+        edited(text) => { root.edited(text); }
     }
 }
 
@@ -102,6 +107,7 @@ export component ChoiceField inherits FormField {
     }
 
     combo := ComboBox {
+        height: Theme.control-height;
         model: root.labels;
         init => {
             self.current-index = root.index-of(root.value);

@@ -35,6 +35,8 @@ export global Theme {
 
     // Accent and status
     out property <color> accent: #0a84ff;
+    // Brand purple from the logo; marks the selected entry in section lists.
+    out property <color> accent-nav: root.dark ? #c87dfa : #8e3fc4;
     out property <color> success: root.dark ? #22cc44 : #1e9e3a;
     out property <color> danger: root.dark ? #ff453a : #d92d20;
     out property <color> danger-soft: root.dark ? #30181888 : #ffd9d688;
@@ -61,6 +63,10 @@ export global Theme {
     out property <length> space-xl: 24px;
 
     out property <length> radius: 6px;
+
+    // One height for every text box and dropdown so fields line up,
+    // including password boxes whose reveal icon would otherwise grow them.
+    out property <length> control-height: 36px;
 
     // Type scale
     out property <length> font-caption: 11px;
