@@ -372,10 +372,23 @@ jobs:
           EOF
           )"
 
+          # Previous v* tag by version order, so the change list covers only this release.
+          git fetch --force --tags --quiet origin
+          PREV_TAG="$(git tag --list 'v*' --sort=-v:refname | grep -A1 -x "$TAG" | sed -n 2p)"
+
+          GEN_ARGS=(-f tag_name="$TAG" -f target_commitish="$GITHUB_SHA")
+          if [[ -n "$PREV_TAG" ]]; then
+            GEN_ARGS+=(-f previous_tag_name="$PREV_TAG")
+          fi
+          CHANGES="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${GEN_ARGS[@]}" --jq .body)"
+
+          printf '%s\n\n%s\n' "$CHANGES" "$NOTES" > release-notes.md
+
+          # Overwrites notes on a hand-made draft too, and always publishes it.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TAG" --notes "$NOTES"
+            gh release edit "$TAG" --title "$TAG" --notes-file release-notes.md --draft=false
           else
-            gh release create "$TAG" --title "$TAG" --notes "$NOTES"
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md
           fi
 
       - name: Upload tagged release assets
