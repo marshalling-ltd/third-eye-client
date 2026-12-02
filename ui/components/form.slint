@@ -139,3 +139,74 @@ export component ReadOnlyField inherits VerticalLayout {
         overflow: elide;
     }
 }
+
+// Two-or-more option pill switch stored as a string (mockup
+// 05-device-detail.svg: RTSP transport, capture format). `labels` is shown,
+// `values` is stored; both are index-aligned. Matching is case-insensitive
+// so "TCP" and "tcp" both select the same pill.
+export component SegmentedField inherits FormField {
+    in property <[string]> labels;
+    in property <[string]> values;
+    in-out property <string> value;
+
+    Rectangle {
+        height: Theme.control-height;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface-input;
+
+        HorizontalLayout {
+            padding: 2px;
+            spacing: 2px;
+            for label[i] in root.labels : Rectangle {
+                property <bool> on: i < root.values.length
+                    && root.value.to-lowercase() == root.values[i].to-lowercase();
+                horizontal-stretch: 1;
+                border-radius: Theme.radius - 1px;
+                background: self.on ? Theme.accent : (touch.has-hover ? Theme.hover : transparent);
+                Text {
+                    text: label;
+                    color: parent.on ? #ffffff : Theme.text-muted;
+                    font-size: Theme.font-body;
+                    font-weight: parent.on ? 600 : 400;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                touch := TouchArea {
+                    clicked => {
+                        if (i < root.values.length) {
+                            root.value = root.values[i];
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Small rounded status pill, e.g. "ACTIVE" in the device list and detail
+// header (purple: selected and active).
+export component StatusPill inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.accent-nav;
+
+    height: 20px;
+    width: label.preferred-width + 20px;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: root.tint;
+    background: root.tint.with-alpha(0.15);
+
+    label := Text {
+        text: root.text;
+        color: root.tint;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

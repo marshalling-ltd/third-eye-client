@@ -1,5 +1,6 @@
-import { Button, HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../../theme.slint";
+import { StatusPill } from "../../components/form.slint";
 
 export struct DeviceRow {
     id: string,
@@ -12,65 +13,48 @@ export struct DeviceRow {
     local_only: bool,
 }
 
-// Column header for the device grid/table below. Column widths here must
-// stay in sync with DeviceGridRow's so cells line up.
-component DeviceGridHeader inherits HorizontalBox {
-    padding: 8px;
-    padding-right: 16px;
-    spacing: 8px;
-    Text {
-        text: "Name";
-        horizontal-stretch: 1;
-        font-size: 11px;
-        font-weight: 700;
-        color: Theme.text-muted;
-    }
-    Text {
-        text: "Category";
-        width: 130px;
-        horizontal-stretch: 0;
-        font-size: 11px;
-        font-weight: 700;
-        color: Theme.text-muted;
-    }
-    Text {
-        text: "Type";
-        width: 130px;
-        horizontal-stretch: 0;
-        font-size: 11px;
-        font-weight: 700;
-        color: Theme.text-muted;
-    }
-    Text {
-        text: "Created";
-        width: 150px;
-        horizontal-stretch: 0;
-        font-size: 11px;
-        font-weight: 700;
-        color: Theme.text-muted;
-    }
-    Text {
-        text: "Sync";
-        width: 70px;
-        horizontal-stretch: 0;
-        font-size: 11px;
-        font-weight: 700;
-        color: Theme.text-muted;
-        horizontal-alignment: center;
-    }
-    Text {
-        text: "Status";
-        width: 80px;
-        horizontal-stretch: 0;
-        font-size: 11px;
-        font-weight: 700;
-        color: Theme.text-muted;
-        horizontal-alignment: center;
-    }
+// Column widths shared by DeviceGridHeader and DeviceGridRow so cells line
+// up (mockup 04-devices.svg). Name takes whatever is left.
+global DeviceColumns {
+    out property <length> category: 150px;
+    out property <length> type: 190px;
+    out property <length> created: 150px;
+    out property <length> sync: 130px;
+    out property <length> status: 92px;
+    out property <length> pad-x: 24px;
 }
 
-// A single clickable row in the device grid/table. Clicking anywhere on
-// the row navigates to DeviceDetailPage for editing (see device_detail.slint).
+component HeaderCell inherits Text {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: Theme.text-muted;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component DeviceGridHeader inherits HorizontalLayout {
+    height: 40px;
+    padding-left: DeviceColumns.pad-x;
+    padding-right: DeviceColumns.pad-x;
+    HeaderCell { text: "NAME"; horizontal-stretch: 1; }
+    HeaderCell { text: "CATEGORY"; width: DeviceColumns.category; }
+    HeaderCell { text: "TYPE"; width: DeviceColumns.type; }
+    HeaderCell { text: "CREATED"; width: DeviceColumns.created; }
+    HeaderCell { text: "SYNC"; width: DeviceColumns.sync; }
+    HeaderCell { text: "STATUS"; width: DeviceColumns.status; }
+}
+
+component BodyCell inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-body;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// A single clickable row in the device table. Clicking anywhere on the row
+// navigates to DeviceDetailPage for editing (see device_detail.slint). The
+// active device is tinted, with a purple bar on its left edge.
 component DeviceGridRow inherits Rectangle {
     in property <string> row_id;
     in property <string> row_name;
@@ -79,92 +63,66 @@ component DeviceGridRow inherits Rectangle {
     in property <string> row_created;
     in property <bool> is_active: false;
     in property <bool> is_local_only: false;
+    in property <bool> show_divider: true;
     callback activated();
 
-    height: 46px;
-    border-radius: 6px;
-    background: touch.has-hover ? Theme.hover-strong : transparent;
+    height: 56px;
+    background: root.is_active ? Theme.accent-nav.with-alpha(0.08)
+        : touch.has-hover ? Theme.hover-strong : transparent;
     animate background { duration: 100ms; }
 
-    HorizontalBox {
-        padding: 8px;
-        padding-right: 16px;
-        spacing: 8px;
-        Text {
+    if root.is_active : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 3px;
+        height: parent.height;
+        background: Theme.accent-nav;
+    }
+
+    HorizontalLayout {
+        padding-left: DeviceColumns.pad-x;
+        padding-right: DeviceColumns.pad-x;
+        BodyCell {
             text: root.row_name;
             horizontal-stretch: 1;
-            overflow: elide;
-            vertical-alignment: center;
+            color: Theme.text-primary;
+            font-weight: 600;
         }
-        Text {
-            text: root.row_category;
-            width: 130px;
-            horizontal-stretch: 0;
-            color: Theme.text-muted;
-            font-size: 12px;
-            overflow: elide;
-            vertical-alignment: center;
-        }
-        Text {
-            text: root.row_type;
-            width: 130px;
-            horizontal-stretch: 0;
-            color: Theme.text-muted;
-            font-size: 12px;
-            overflow: elide;
-            vertical-alignment: center;
-        }
-        Text {
-            text: root.row_created;
-            width: 150px;
-            horizontal-stretch: 0;
-            color: Theme.text-muted;
-            font-size: 11px;
-            overflow: elide;
-            vertical-alignment: center;
-        }
-        HorizontalBox {
-            width: 70px;
-            horizontal-stretch: 0;
-            alignment: center;
-            Rectangle {
-                width: 58px;
-                height: 18px;
-                border-radius: 4px;
-                background: root.is_local_only ? #e0a82e22 : #3b8eea22;
-                border-width: 1px;
-                border-color: root.is_local_only ? #e0a82e66 : #3b8eea66;
-                Text {
-                    text: root.is_local_only ? "LOCAL" : "SYNCED";
-                    color: root.is_local_only ? #e0a82e : #3b8eea;
-                    font-size: 9px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+        BodyCell { text: root.row_category; width: DeviceColumns.category; }
+        BodyCell { text: root.row_type; width: DeviceColumns.type; }
+        BodyCell { text: root.row_created; width: DeviceColumns.created; }
+        HorizontalLayout {
+            width: DeviceColumns.sync;
+            spacing: 7px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    // Blue: in progress (not yet uploaded); green: synced.
+                    background: root.is_local_only ? Theme.accent : Theme.success;
                 }
             }
+            BodyCell { text: root.is_local_only ? "Pending upload" : "Synced"; }
         }
-        HorizontalBox {
-            width: 80px;
-            horizontal-stretch: 0;
-            alignment: center;
-            if root.is_active : Rectangle {
-                width: 54px;
-                height: 18px;
-                border-radius: 4px;
-                background: #22cc4422;
-                border-width: 1px;
-                border-color: #22cc4466;
-                Text {
-                    text: "ACTIVE";
-                    color: Theme.success;
-                    font-size: 9px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+        HorizontalLayout {
+            width: DeviceColumns.status;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                if root.is_active : StatusPill { text: "ACTIVE"; }
             }
         }
+    }
+
+    if root.show_divider : Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border-subtle;
     }
 
     touch := TouchArea {
@@ -172,116 +130,105 @@ component DeviceGridRow inherits Rectangle {
     }
 }
 
-// Devices List page: a grid/table of registered devices (name, category,
-// type, created date, active status) plus a button to add a new one.
-// Selecting a row, or "+ Add Device", navigates to the separate
-// DeviceDetailPage (see device_detail.slint) for creating/editing — this
-// page only ever shows the list, so it never balloons like a combined
-// list+detail layout does when squeezed into one screen.
-export component DeviceListPage inherits VerticalBox {
+// Devices List page (mockup 04-devices.svg): a table of registered devices
+// (name, category, type, created date, sync state, active status).
+// Refresh and "+ Add Device" live in ProfilePage's bottom action bar.
+// Selecting a row, or "+ Add Device", navigates
+// to the separate DeviceDetailPage (see device_detail.slint) for
+// creating/editing; this page only ever shows the list.
+export component DeviceListPage inherits ScrollView {
     in property <[DeviceRow]> device_rows;
     in property <string> devices_status;
     in property <bool> device_action_in_progress: false;
     // Id of the device the user has picked as their active device (used for
     // Live Stream / Map RTSP settings). Tracked locally so it and the
     // devices themselves remain usable offshore with no internet access to
-    // the third-eye server — only the ROV's own local network matters for
+    // the third-eye server; only the ROV's own local network matters for
     // actually streaming/capturing.
     in property <string> device_active_id;
 
-    callback refresh_devices();
     // Navigate to the detail/edit page for an existing device.
     callback open_device(string);
-    // Navigate to the detail page in "create new device" mode.
-    callback open_new_device();
 
-    padding: 14px;
-    spacing: 10px;
+    // Scroll the whole page so a long device list never squeezes the header.
+    content-width: self.visible-width;
 
-    HorizontalBox {
-        vertical-stretch: 0;
-        spacing: 12px;
-        VerticalBox {
+    VerticalLayout {
+      padding: 0px;
+      alignment: start;
+
+      HorizontalLayout {
+
+        VerticalLayout {
             horizontal-stretch: 1;
-            padding: 0px;
-            spacing: 2px;
-            Text {
-                text: "Devices";
-                font-size: 24px;
-            }
-            Text {
-                text: "Registered ROVs and other devices on your third-eye account. Refreshing needs internet access, but your active device and its cached settings keep working offshore for Live Stream / capture.";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
-        }
-        Button {
-            horizontal-stretch: 0;
-            text: "Refresh";
-            enabled: !root.device_action_in_progress;
-            clicked => { root.refresh_devices(); }
-        }
-        Button {
-            horizontal-stretch: 0;
-            primary: true;
-            text: "+ Add Device";
-            enabled: !root.device_action_in_progress;
-            clicked => { root.open_new_device(); }
-        }
-    }
-    Text { text: root.devices_status; wrap: word-wrap; color: Theme.text-muted; vertical-stretch: 0; }
+            spacing: Theme.space-l;
 
-    Rectangle {
-        vertical-stretch: 1;
-        border-width: 1px;
-        border-color: Theme.border;
-        background: Theme.surface-input;
-
-        VerticalBox {
-            padding: 0px;
-            spacing: 0px;
-
-            DeviceGridHeader { vertical-stretch: 0; }
-            Rectangle { height: 1px; background: Theme.border; vertical-stretch: 0; }
-
-            // Plain Rectangle (not a layout) wrapping the Flickable: a
-            // Flickable placed directly inside a VerticalBox as a
-            // stretched layout child can end up with its content-y
-            // clamped to the *bottom* of the scroll range when the
-            // content is shorter than the available space, pinning rows
-            // to the bottom with blank space above. Matches the working
-            // pattern in media_page.slint (Flickable as a Rectangle's
-            // direct child, sized to 100% of it, sidestepping the
-            // layout-stretch computation entirely).
-            Rectangle {
-                vertical-stretch: 1;
-
-                if root.device_rows.length == 0 : Text {
-                    text: "No devices yet. Sign in and click \"Refresh\", or add one with \"+ Add Device\" above.";
-                    wrap: word-wrap;
-                    color: Theme.text-muted;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                if root.device_rows.length > 0 : Flickable {
-                    VerticalBox {
-                        padding: 4px;
-                        spacing: 2px;
-                        for row in root.device_rows : DeviceGridRow {
-                            row_id: row.id;
-                            row_name: row.name;
-                            row_category: row.category_text;
-                            row_type: row.type_text;
-                            row_created: row.created_at_text;
-                            is_active: row.id == root.device_active_id;
-                            is_local_only: row.local_only;
-                            activated => { root.open_device(row.id); }
-                        }
+            HorizontalLayout {
+                spacing: Theme.space-m;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: Theme.space-xs;
+                    Text {
+                        text: "Devices";
+                        font-size: Theme.font-title;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "Registered ROVs and other devices on your third-eye account.";
+                        wrap: word-wrap;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-label;
+                    }
+                    Text {
+                        text: "Refreshing needs internet. Your active device and its cached settings keep working offshore.";
+                        wrap: word-wrap;
+                        color: Theme.text-faint;
+                        font-size: Theme.font-caption;
                     }
                 }
             }
+
+            Rectangle {
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: 10px;
+                background: Theme.surface;
+                clip: true;
+
+                VerticalLayout {
+                    DeviceGridHeader { }
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    if root.device_rows.length == 0 : Text {
+                        height: 96px;
+                        text: "No devices yet. Sign in and click \"Refresh\", or add one with \"+ Add Device\" below.";
+                        wrap: word-wrap;
+                        color: Theme.text-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    for row[i] in root.device_rows : DeviceGridRow {
+                        row_id: row.id;
+                        row_name: row.name;
+                        row_category: row.category_text;
+                        row_type: row.type_text;
+                        row_created: row.created_at_text;
+                        is_active: row.id == root.device_active_id;
+                        is_local_only: row.local_only;
+                        show_divider: i < root.device_rows.length - 1;
+                        activated => { root.open_device(row.id); }
+                    }
+                }
+            }
+
+            Text {
+                text: root.devices_status;
+                wrap: word-wrap;
+                color: Theme.text-faint;
+                font-size: Theme.font-caption;
+            }
         }
     }
+  }
 }

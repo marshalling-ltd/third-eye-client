@@ -1,12 +1,22 @@
-import { Button, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../../theme.slint";
-import { TextField } from "../../components/form.slint";
+import { FormSection, NumberField, ReadOnlyField, SegmentedField, StatusPill, TextField } from "../../components/form.slint";
 
-// Dedicated create/edit page for a single device. Selecting a row, or
-// "+ Add Device", in DeviceListPage navigates here instead of showing an
-// inline side panel — this page gets the full width to itself, mirroring
-// the Configuration page's plain vertical-form layout.
-export component DeviceDetailPage inherits VerticalBox {
+// Hint text in a form row, top-aligned with the fields' labels.
+component RowNote inherits Text {
+    wrap: word-wrap;
+    color: Theme.text-faint;
+    font-size: Theme.font-caption;
+    vertical-alignment: center;
+}
+
+// Dedicated create/edit page for a single device (mockup
+// 05-device-detail.svg). Selecting a row, or "+ Add Device", in
+// DeviceListPage navigates here. Settings are grouped into cards (Identity,
+// Network, Video, Telemetry, Timeouts and capture). Its actions (Save,
+// Discard, Delete, Go Live, active device) live in ProfilePage's bottom
+// action bar so every section shares one bar.
+export component DeviceDetailPage inherits VerticalLayout {
     // True when creating a brand new device; false when editing an
     // existing one (in which case device_id/category/type/... are set).
     in property <bool> is_new: false;
@@ -46,147 +56,213 @@ export component DeviceDetailPage inherits VerticalBox {
 
     callback back();
     callback name_changed(string);
-    callback create(string);
-    callback save(string, string);
-    callback delete(string);
-    callback set_active(string);
-    callback go_live(string);
 
-    padding: 14px;
-    spacing: 10px;
-
-    HorizontalBox {
-        vertical-stretch: 0;
-        Button {
-            horizontal-stretch: 0;
-            text: "\u{2190} Back to Devices";
-            clicked => { root.back(); }
-        }
-    }
-
+    // Three equal columns for 3-field rows, four for 4-field rows; the grid
+    // has 12 columns so both line up on the same outer edges.
     ScrollView {
         vertical-stretch: 1;
         content-width: self.visible-width;
 
-        VerticalBox {
-            padding: 4px;
-            spacing: 10px;
-
-            Text {
-                text: root.is_new ? "New Device" : "Device Details";
-                font-size: 24px;
-            }
-
-            TextField {
-                label: "Name";
-                value: root.name_draft;
-                placeholder: "e.g. Lumbarda";
-                edited(text) => { root.name_changed(text); }
-            }
-
-            if !root.is_new : Rectangle { height: 1px; background: Theme.border; }
-            if !root.is_new : Text { text: "Category: " + root.device_category; color: Theme.text-secondary; }
-            if !root.is_new : Text { text: "Type: " + root.device_type; color: Theme.text-secondary; }
-            if !root.is_new : Text { text: "Created: " + root.device_created_text; color: Theme.text-muted; font-size: 11px; }
-            if !root.is_new : Text { text: "Updated: " + root.device_updated_text; color: Theme.text-muted; font-size: 11px; }
-
-            Rectangle { height: 1px; background: Theme.border; }
-            Text { text: "Configuration (ChasingM2S)"; font-size: 18px; }
-            Text {
-                text: "Used for RTSP/ROV HTTP/telemetry when this device is active. Persisted to the server and cached locally so it keeps working offshore.";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
+        VerticalLayout {
+            padding: 0px;
+            alignment: start;
 
             HorizontalLayout {
-                spacing: 8px;
-                TextField { horizontal-stretch: 2; label: "ROV host/IP (network.host)"; value <=> root.cfg_host; placeholder: "e.g. 192.168.1.88"; }
-                TextField { horizontal-stretch: 1; label: "HTTP API port (optional)"; value <=> root.cfg_http_port; placeholder: "default: 80"; }
-            }
 
-            HorizontalLayout {
-                spacing: 8px;
-                TextField { label: "RTSP username"; value <=> root.cfg_rtsp_username; }
-                TextField { label: "RTSP password"; value <=> root.cfg_rtsp_password; input-type: password; }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                TextField { label: "RTSP port"; value <=> root.cfg_rtsp_port; placeholder: "8554"; }
-                TextField { label: "RTSP transport (tcp/udp)"; value <=> root.cfg_rtsp_transport; }
-                TextField { label: "RTSP reconnect backoff (ms)"; value <=> root.cfg_rtsp_reconnect_backoff_ms; }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                TextField { label: "Camera channel (optional)"; value <=> root.cfg_rtsp_channel; placeholder: "optional"; }
-                TextField { label: "Stream profile (optional, 0=main, 1=sub)"; value <=> root.cfg_rtsp_profile; placeholder: "optional"; }
-            }
-            Text {
-                text: "When set, the RTSP path is built as \"/stream/{channel}/{profile}\". Leave blank to use the RTSP URL's path unchanged.";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-                font-size: 11px;
-            }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: Theme.space-m;
 
-            HorizontalLayout {
-                spacing: 8px;
-                TextField { label: "Telemetry UDP port"; value <=> root.cfg_udp_port; }
-                TextField { label: "UDP expected packet id"; value <=> root.cfg_udp_expected_id; }
-                TextField { label: "UDP expected packet type"; value <=> root.cfg_udp_expected_type; }
-            }
+                    // Back link
+                    HorizontalLayout {
+                        alignment: start;
+                        Text {
+                            text: "\u{2190} Back to Devices";
+                            color: back-touch.has-hover ? Theme.text-primary : Theme.accent;
+                            font-size: Theme.font-label;
+                            back-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.back(); }
+                            }
+                        }
+                    }
 
-            HorizontalLayout {
-                spacing: 8px;
-                TextField { label: "HTTP connect timeout (ms)"; value <=> root.cfg_http_connect_timeout_ms; }
-                TextField { label: "HTTP request timeout (ms)"; value <=> root.cfg_http_request_timeout_ms; }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                TextField { label: "Capture burst count"; value <=> root.cfg_capture_burst; }
-                TextField { label: "Capture format (JPEG/PNG)"; value <=> root.cfg_capture_format; }
-            }
+                    // Title row: name, ACTIVE pill, created/updated dates.
+                    HorizontalLayout {
+                        spacing: Theme.space-m;
+                        Text {
+                            text: root.is_new ? "New Device"
+                                : root.name_draft != "" ? root.name_draft : "Device";
+                            font-size: Theme.font-title;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if !root.is_new && root.device_active : VerticalLayout {
+                            alignment: center;
+                            StatusPill { text: "ACTIVE"; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        if !root.is_new : Text {
+                            text: "Created " + root.device_created_text + " \u{b7} Updated " + root.device_updated_text;
+                            color: Theme.text-faint;
+                            font-size: Theme.font-caption;
+                            vertical-alignment: center;
+                        }
+                    }
 
-            Rectangle { height: 1px; background: Theme.border; }
+                    FormSection {
+                        title: "Identity";
+                        GridLayout {
+                            spacing-horizontal: Theme.space-l;
+                            spacing-vertical: Theme.space-m;
+                            TextField {
+                                row: 0; col: 0; colspan: 4;
+                                label: "Name";
+                                value: root.name_draft;
+                                placeholder: "e.g. Lumbarda";
+                                edited(text) => { root.name_changed(text); }
+                            }
+                            ReadOnlyField {
+                                row: 0; col: 4; colspan: 4;
+                                label: "Category";
+                                value: root.is_new ? "ROV" : root.device_category;
+                            }
+                            ReadOnlyField {
+                                row: 0; col: 8; colspan: 4;
+                                label: "Type";
+                                value: root.is_new ? "ChasingM2S" : root.device_type;
+                            }
+                        }
+                    }
 
-            if root.is_new : Button {
-                text: "Create Device";
-                primary: true;
-                enabled: !root.device_action_in_progress && root.name_draft != "";
-                clicked => { root.create(root.name_draft); }
-            }
+                    FormSection {
+                        title: "Network";
+                        GridLayout {
+                            spacing-horizontal: Theme.space-l;
+                            spacing-vertical: Theme.space-m;
+                            TextField {
+                                row: 0; col: 0; colspan: 4;
+                                label: "ROV host / IP";
+                                value <=> root.cfg_host;
+                                placeholder: "e.g. 192.168.1.88";
+                            }
+                            NumberField {
+                                row: 0; col: 4; colspan: 4;
+                                label: "HTTP API port (optional)";
+                                value <=> root.cfg_http_port;
+                                placeholder: "default: 80";
+                            }
+                            RowNote {
+                                row: 0; col: 8; colspan: 4;
+                                text: "Saved to the server and cached locally, so it keeps working offshore.";
+                            }
+                        }
+                    }
 
-            if !root.is_new : Button {
-                text: "Save";
-                enabled: !root.device_action_in_progress && root.name_draft != "";
-                clicked => { root.save(root.device_id, root.name_draft); }
-            }
+                    FormSection {
+                        title: "Video (RTSP)";
+                        GridLayout {
+                            spacing-horizontal: Theme.space-l;
+                            spacing-vertical: Theme.space-m;
+                            TextField {
+                                row: 0; col: 0; colspan: 4;
+                                label: "Username";
+                                value <=> root.cfg_rtsp_username;
+                            }
+                            TextField {
+                                row: 0; col: 4; colspan: 4;
+                                label: "Password";
+                                value <=> root.cfg_rtsp_password;
+                                input-type: password;
+                            }
+                            NumberField {
+                                row: 0; col: 8; colspan: 4;
+                                label: "Port";
+                                value <=> root.cfg_rtsp_port;
+                                placeholder: "8554";
+                            }
+                            SegmentedField {
+                                row: 1; col: 0; colspan: 3;
+                                label: "Transport";
+                                labels: ["TCP", "UDP"];
+                                values: ["tcp", "udp"];
+                                value <=> root.cfg_rtsp_transport;
+                            }
+                            NumberField {
+                                row: 1; col: 3; colspan: 3;
+                                label: "Reconnect backoff (ms)";
+                                value <=> root.cfg_rtsp_reconnect_backoff_ms;
+                            }
+                            NumberField {
+                                row: 1; col: 6; colspan: 3;
+                                label: "Camera channel (optional)";
+                                value <=> root.cfg_rtsp_channel;
+                                placeholder: "optional";
+                            }
+                            NumberField {
+                                row: 1; col: 9; colspan: 3;
+                                label: "Stream profile (0 main \u{b7} 1 sub)";
+                                value <=> root.cfg_rtsp_profile;
+                                placeholder: "optional";
+                            }
+                        }
+                    }
 
-            if !root.is_new && root.device_active : Text {
-                text: "\u{2713} This is your active device. Its cached RTSP/ROV settings are used by Map and Live Stream, including offshore with no internet access.";
-                wrap: word-wrap;
-                color: Theme.success;
-                font-size: 11px;
-            }
-            if !root.is_new && !root.device_active : Button {
-                text: "Use as Active Device";
-                enabled: !root.device_action_in_progress;
-                clicked => { root.set_active(root.device_id); }
-            }
-            if !root.is_new : Button {
-                text: "\u{25b6} Go Live";
-                primary: true;
-                enabled: !root.device_action_in_progress;
-                clicked => { root.go_live(root.device_id); }
-            }
+                    FormSection {
+                        title: "Telemetry";
+                        GridLayout {
+                            spacing-horizontal: Theme.space-l;
+                            spacing-vertical: Theme.space-m;
+                            NumberField {
+                                row: 0; col: 0; colspan: 4;
+                                label: "UDP port";
+                                value <=> root.cfg_udp_port;
+                            }
+                            NumberField {
+                                row: 0; col: 4; colspan: 4;
+                                label: "Expected packet id";
+                                value <=> root.cfg_udp_expected_id;
+                            }
+                            NumberField {
+                                row: 0; col: 8; colspan: 4;
+                                label: "Expected packet type";
+                                value <=> root.cfg_udp_expected_type;
+                            }
+                        }
+                    }
 
-            if !root.is_new : Rectangle { height: 1px; background: Theme.border; }
-            if !root.is_new : Button {
-                text: "Delete Device";
-                enabled: !root.device_action_in_progress;
-                clicked => { root.delete(root.device_id); }
+                    FormSection {
+                        title: "Timeouts and capture";
+                        GridLayout {
+                            spacing-horizontal: Theme.space-l;
+                            spacing-vertical: Theme.space-m;
+                            NumberField {
+                                row: 0; col: 0; colspan: 3;
+                                label: "HTTP connect timeout (ms)";
+                                value <=> root.cfg_http_connect_timeout_ms;
+                            }
+                            NumberField {
+                                row: 0; col: 3; colspan: 3;
+                                label: "HTTP request timeout (ms)";
+                                value <=> root.cfg_http_request_timeout_ms;
+                            }
+                            NumberField {
+                                row: 0; col: 6; colspan: 3;
+                                label: "Capture burst count";
+                                value <=> root.cfg_capture_burst;
+                            }
+                            SegmentedField {
+                                row: 0; col: 9; colspan: 3;
+                                label: "Capture format";
+                                labels: ["JPEG", "PNG"];
+                                values: ["JPEG", "PNG"];
+                                value <=> root.cfg_capture_format;
+                            }
+                        }
+                    }
+                }
             }
-
-            Rectangle { vertical-stretch: 1; }
         }
     }
 }

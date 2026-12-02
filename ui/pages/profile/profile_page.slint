@@ -1,8 +1,9 @@
-import { AboutSlint, Button, CheckBox, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
+import { AboutSlint, Button, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
 import { DeviceRow, DeviceListPage } from "../devices/device_list.slint";
 import { DeviceDetailPage } from "../devices/device_detail.slint";
 import { Theme } from "../../theme.slint";
 import { TextField } from "../../components/form.slint";
+import { Toggle } from "../../components/toggle.slint";
 
 // One entry in the profile page's left section list (mockup
 // 06-profile-settings.svg): the selected entry gets a raised background
@@ -137,6 +138,10 @@ export component ProfilePage inherits VerticalBox {
     callback check_for_updates();
     callback download_update();
     callback recalibrate_rov_network();
+    // Bottom action bar: Save writes the settings fields to disk, Discard
+    // puts back the last saved values.
+    callback save_settings();
+    callback discard_settings();
 
     // --- Devices (forwarded straight through to DeviceListPage) ---
     in property <[DeviceRow]> device_rows;
@@ -277,11 +282,11 @@ export component ProfilePage inherits VerticalBox {
                         if !root.auth_is_signed_in : HorizontalBox {
                             padding: 0px;
                             spacing: 12px;
-                            alignment: start;
-                            SettingsField { label: "Email"; placeholder: "you@example.com"; value <=> root.auth_email; }
-                            SettingsField { label: "Password"; value <=> root.auth_password; input-type: password; }
+                            SettingsField { label: "Email"; placeholder: "you@example.com"; value <=> root.auth_email; min-width: 260px; horizontal-stretch: 2; }
+                            SettingsField { label: "Password"; value <=> root.auth_password; input-type: password; min-width: 200px; horizontal-stretch: 1; }
                             VerticalBox {
                                 padding: 0px;
+                                horizontal-stretch: 0;
                                 alignment: end;
                                 Button {
                                     height: Theme.control-height;
@@ -351,7 +356,7 @@ export component ProfilePage inherits VerticalBox {
                     if root.section == 4 : SettingsCard {
                         title: "Offline map tiles";
                         description: "Tiles are saved as you browse and served from disk when there is no internet.";
-                        CheckBox {
+                        Toggle {
                             text: "Save map tiles for offline use";
                             checked <=> root.use_saved_map_tiles;
                         }
@@ -393,7 +398,7 @@ export component ProfilePage inherits VerticalBox {
                     // --- Appearance ---
                     if root.section == 5 : SettingsCard {
                         title: "Appearance";
-                        CheckBox {
+                        Toggle {
                             text: "Light theme";
                             checked <=> root.light_theme;
                             toggled => { root.light_theme_toggled(self.checked); }
@@ -482,16 +487,9 @@ export component ProfilePage inherits VerticalBox {
                 devices_status: root.devices_status;
                 device_action_in_progress: root.device_action_in_progress;
                 device_active_id: root.device_active_id;
-                refresh_devices => { root.refresh_devices(); }
                 open_device(id) => {
                     root.device_is_new = false;
                     root.select_device(id);
-                    root.device_detail_open = true;
-                }
-                open_new_device => {
-                    root.device_is_new = true;
-                    root.new_device_name = "";
-                    root.select_device("");
                     root.device_detail_open = true;
                 }
             }
@@ -534,22 +532,153 @@ export component ProfilePage inherits VerticalBox {
                     root.device_detail_open = false;
                     root.select_device("");
                 }
-                create(name) => {
-                    root.create_device(name);
-                    root.device_is_new = false;
-                }
-                save(id, name) => { root.save_device_name(id, name); }
-                delete(id) => {
-                    root.delete_device(id);
-                    root.device_detail_open = false;
-                }
-                set_active(id) => { root.set_active_device(id); }
-                go_live(id) => {
-                    root.device_detail_open = false;
-                    root.go_live_with_device(id);
-                }
             }
 
+        }
+    }
+
+    // --- Fixed action bar, shared by every section. Its buttons depend on
+    // what's showing: settings Save/Discard, the device list's Refresh /
+    // Add Device, or the device detail page's create/edit actions. ---
+    VerticalBox {
+        padding: 0px;
+        spacing: 12px;
+        vertical-stretch: 0;
+        Rectangle { height: 1px; background: Theme.border-subtle; }
+
+        // Settings sections.
+        if root.section != 1 : HorizontalBox {
+            padding: 0px;
+            spacing: 12px;
+            Text {
+                text: root.update_available
+                    ? "Installed v" + root.app_version + " \u{00B7} v" + root.update_latest_version + " is available"
+                    : "Installed v" + root.app_version;
+                color: Theme.text-muted;
+                font-size: Theme.font-caption;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                height: Theme.control-height;
+                text: "Discard";
+                clicked => { root.discard_settings(); }
+            }
+            Button {
+                height: Theme.control-height;
+                text: "Save changes";
+                primary: true;
+                clicked => { root.save_settings(); }
+            }
+        }
+
+        // Devices list.
+        if root.section == 1 && !root.device_detail_open : HorizontalBox {
+            padding: 0px;
+            spacing: 12px;
+            Text {
+                text: root.devices_status;
+                color: Theme.text-muted;
+                font-size: Theme.font-caption;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Button {
+                height: Theme.control-height;
+                text: "\u{21bb} Refresh";
+                enabled: !root.device_action_in_progress;
+                clicked => { root.refresh_devices(); }
+            }
+            Button {
+                height: Theme.control-height;
+                text: "+ Add Device";
+                primary: true;
+                enabled: !root.device_action_in_progress;
+                clicked => {
+                    root.device_is_new = true;
+                    root.new_device_name = "";
+                    root.select_device("");
+                    root.device_detail_open = true;
+                }
+            }
+        }
+
+        // New device.
+        if root.section == 1 && root.device_detail_open && root.device_is_new : HorizontalBox {
+            padding: 0px;
+            spacing: 12px;
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                height: Theme.control-height;
+                text: "Discard";
+                clicked => {
+                    root.device_detail_open = false;
+                    root.select_device("");
+                }
+            }
+            Button {
+                height: Theme.control-height;
+                text: "Create Device";
+                primary: true;
+                enabled: !root.device_action_in_progress && root.new_device_name != "";
+                clicked => {
+                    root.create_device(root.new_device_name);
+                    root.device_is_new = false;
+                }
+            }
+        }
+
+        // Existing device.
+        if root.section == 1 && root.device_detail_open && !root.device_is_new : HorizontalBox {
+            padding: 0px;
+            spacing: 12px;
+            Button {
+                height: Theme.control-height;
+                text: "Delete Device";
+                enabled: !root.device_action_in_progress;
+                clicked => {
+                    root.delete_device(root.device_selected_id);
+                    root.device_detail_open = false;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.device_selected_id == root.device_active_id : Text {
+                text: "\u{2713} Active device";
+                color: Theme.accent-nav;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+            }
+            if root.device_selected_id != root.device_active_id : Button {
+                height: Theme.control-height;
+                text: "Use as Active Device";
+                enabled: !root.device_action_in_progress;
+                clicked => { root.set_active_device(root.device_selected_id); }
+            }
+            Button {
+                height: Theme.control-height;
+                text: "\u{25b6} Go Live";
+                enabled: !root.device_action_in_progress;
+                clicked => {
+                    root.device_detail_open = false;
+                    root.go_live_with_device(root.device_selected_id);
+                }
+            }
+            Button {
+                height: Theme.control-height;
+                text: "Discard";
+                enabled: !root.device_action_in_progress;
+                // Re-selecting the device reloads its saved name and
+                // configuration into the fields.
+                clicked => { root.select_device(root.device_selected_id); }
+            }
+            Button {
+                height: Theme.control-height;
+                text: "Save";
+                primary: true;
+                enabled: !root.device_action_in_progress && root.device_name_draft != "";
+                clicked => { root.save_device_name(root.device_selected_id, root.device_name_draft); }
+            }
         }
     }
 }

@@ -44,11 +44,17 @@ export global Theme {
     // Map and video HUD (panels floating over tiles or imagery). Light mode
     // uses near-opaque white panels with dark ink so they stay readable in
     // direct sunlight on deck.
-    out property <color> hud-panel: root.dark ? #0d1a2acc : #ffffffe0;
+    out property <color> hud-panel: root.dark ? #0d1a2acc : #ffffff99;
     out property <color> hud-panel-strong: root.dark ? #0d1a2aee : #fffffff5;
     out property <color> hud-text: root.dark ? #ffffff : #10161f;
     out property <color> hud-label: root.dark ? #8f96a3 : #4a525e;
     out property <color> hud-highlight: root.dark ? #aaccff : #0b5cad;
+    // Outline of the floating HUD panels, and the stronger outline of the
+    // ghost buttons inside them (mockup 01-live-stream.svg).
+    out property <color> hud-border: root.dark ? #2a3346 : #c9d0dc;
+    out property <color> hud-border-strong: root.dark ? #3a4560 : #a9b2c2;
+    // Red of the LIVE badge.
+    out property <color> hud-live: #ff4d6d;
     out property <color> hud-ok: root.dark ? #22cc44 : #188a32;
     out property <color> hud-warn: root.dark ? #ffaa00 : #b86e00;
     out property <color> hud-bad: root.dark ? #ff4444 : #d92d20;
@@ -75,7 +81,4 @@ export global Theme {
     out property <length> font-section: 16px;
     out property <length> font-title: 20px;
 
-    // Forms stop growing past this width so fields stay scannable on wide
-    // windows.
-    out property <length> form-max-width: 880px;
 }

@@ -7,6 +7,73 @@ import { Theme } from "../theme.slint";
 // native desktop UI/UX blueprint). Every property/callback below already
 // existed on `AppWindow`; `../app.slint` forwards them 1:1 into this
 // component, so no Rust-side changes were needed for this move.
+// Rounded status pill for the top-right corner: a coloured dot and a
+// short uppercase label (mockup 01-live-stream.svg).
+component StatusPill inherits Rectangle {
+    in property <string> text;
+    in property <color> dot;
+    height: 30px;
+    width: label.preferred-width + 46px;
+    border-radius: 15px;
+    background: Theme.hud-panel;
+    border-width: 1px;
+    border-color: Theme.hud-border;
+    Rectangle {
+        x: 14px;
+        y: (parent.height - self.height) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.dot;
+    }
+    label := Text {
+        x: 30px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        color: Theme.hud-text;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 1px;
+    }
+}
+
+// One box of the bottom telemetry strip: small label on top, big value
+// under it (mockup 01-live-stream.svg).
+component TelemetryTile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <length> value-size: 20px;
+    height: 72px;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: 10px;
+    background: Theme.hud-panel;
+    border-width: 1px;
+    border-color: Theme.hud-border;
+    Text {
+        x: 16px;
+        y: 14px;
+        text: root.label;
+        color: Theme.hud-label;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 1px;
+    }
+    Text {
+        x: 16px;
+        y: 32px;
+        width: parent.width - 32px;
+        height: 28px;
+        vertical-alignment: center;
+        text: root.value;
+        color: Theme.hud-text;
+        font-size: root.value-size;
+        font-weight: 700;
+        overflow: elide;
+    }
+}
+
 export component StreamPage inherits Rectangle {
     in property <image> stream_image;
     in property <bool> has_stream_image: false;
@@ -120,116 +187,129 @@ export component StreamPage inherits Rectangle {
         x: parent.width * 0.15;
     }
 
-    // Top-left: active-device indicator. Clicking it when no device is set
-    // jumps to Profile > Devices so the user can pick one. Dropped below the
-    // floating top bar (52px) so it clears the logo, matching the map's own
-    // top-right zoom group.
+    // Top-left: device panel (mockup 01-live-stream.svg). Shows the active
+    // device, a LIVE badge while video is flowing, and the Recalibrate
+    // button. Clicking the name when no device is set jumps to Profile >
+    // Devices so the user can pick one. Sits flush at the top now that the
+    // top-left logo is gone.
     Rectangle {
-        width: 220px;
-        height: 32px;
-        x: 10px;
-        y: 52px;
-        border-radius: 8px;
+        x: 16px;
+        y: 16px;
+        width: 250px;
+        height: 100px;
+        border-radius: 10px;
         background: Theme.hud-panel;
         border-width: 1px;
-        border-color: root.active_device_name == "" ? #ffaa0066 : #22cc4466;
-
-        HorizontalBox {
-            padding-left: 10px;
-            padding-right: 10px;
-            spacing: 6px;
-            Text {
-                text: "DEVICE";
-                color: Theme.hud-label;
-                font-size: 9px;
-                font-weight: 700;
-                vertical-alignment: center;
-            }
-            Text {
-                horizontal-stretch: 1;
-                text: root.active_device_name == ""
-                    ? "None selected \u{2014} tap to choose"
-                    : root.active_device_name;
-                color: root.active_device_name == "" ? Theme.hud-warn : Theme.hud-text;
-                font-size: 12px;
-                font-weight: 700;
-                overflow: elide;
-                vertical-alignment: center;
-            }
+        border-color: root.active_device_name == "" ? Theme.hud-warn : Theme.hud-border;
+        Text {
+            x: 16px;
+            y: 14px;
+            text: "DEVICE";
+            color: Theme.hud-label;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 1px;
         }
-
-        device_badge_ta := TouchArea {
+        Text {
+            x: 16px;
+            y: 32px;
+            width: parent.width - 32px - (root.stream_is_active ? 58px : 0px);
+            text: root.active_device_name == ""
+                ? "None selected \u{2014} tap to choose"
+                : root.active_device_name;
+            color: root.active_device_name == "" ? Theme.hud-warn : Theme.hud-text;
+            font-size: 14px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: 56px;
+            mouse-cursor: root.active_device_name == "" ? pointer : default;
             clicked => {
                 if (root.active_device_name == "") {
                     root.navigate_profile();
                 }
             }
         }
-    }
-
-    // Recalibrate button: sits just below the device badge so it's within
-    // reach without covering the video. Fire-and-forget, matching the
-    // Configuration page's button (no in-progress state shown there either).
-    Rectangle {
-        width: 220px;
-        height: 26px;
-        x: 10px;
-        y: 88px;
-        border-radius: 8px;
-        background: recalibrate-ta.pressed ? #0a84ff55 : recalibrate-ta.has-hover ? #0a84ff33 : Theme.hud-panel;
-        border-width: 1px;
-        border-color: #0a84ff44;
-        animate background { duration: 120ms; }
-
-        Text {
-            text: "\u{21bb} Recalibrate ROV Network";
-            color: Theme.hud-text;
-            font-size: 11px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-
-        recalibrate-ta := TouchArea {
-            clicked => { root.recalibrate_rov_network(); }
-        }
-    }
-
-    // Top-right: compact status indicators. Dropped below the floating top
-    // bar (52px) so it clears the grid-menu and avatar buttons.
-    Rectangle {
-        width: 130px;
-        // Size to the text, not a fixed 60px: Linux fonts have taller line
-        // heights than macOS, which pushed the GPS row past the box.
-        height: status-box.preferred-height;
-        x: parent.width - self.width - 10px;
-        y: 52px;
-        border-radius: 12px;
-        background: Theme.hud-panel;
-        border-width: 1px;
-        border-color: #0a84ff44;
-
-        status-box := VerticalBox {
-            padding: 8px;
-            spacing: 3px;
-            // No STREAM row: the stream's state already shows as text over
-            // the video itself.
-            Text {
-                text: "DATA";
-                color: root.has_rov_status
-                    ? Theme.hud-ok
-                    : (root.rov_listener_running ? Theme.hud-warn : Theme.hud-bad);
-                font-size: 12px;
-                font-weight: 700;
+        if root.stream_is_active : Rectangle {
+            x: parent.width - self.width - 16px;
+            y: 12px;
+            width: 50px;
+            height: 20px;
+            border-radius: 10px;
+            background: Theme.hud-live;
+            Rectangle {
+                x: 9px;
+                y: 7px;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: #ffffff;
             }
             Text {
-                text: "GPS";
-                color: root.nmea_gps_running
-                    ? (root.nmea_has_fix ? Theme.hud-ok : Theme.hud-warn)
-                    : Theme.hud-bad;
-                font-size: 12px;
+                x: 19px;
+                height: parent.height;
+                vertical-alignment: center;
+                text: "LIVE";
+                color: #ffffff;
+                font-size: 10px;
                 font-weight: 700;
+                letter-spacing: 1px;
             }
+        }
+        // Fire-and-forget, like the button on the Profile page.
+        Rectangle {
+            x: 16px;
+            y: 56px;
+            width: parent.width - 32px;
+            height: 30px;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.hud-border-strong;
+            background: recalibrate-ta.pressed ? #0a84ff55 : recalibrate-ta.has-hover ? #0a84ff22 : transparent;
+            animate background { duration: 120ms; }
+            Text {
+                text: "\u{21bb} Recalibrate ROV network";
+                color: Theme.hud-text;
+                font-size: 12px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            recalibrate-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.recalibrate_rov_network(); }
+            }
+        }
+    }
+
+    // Top-right: one pill per link (ROV data, GPS), on the same row as the
+    // top bar's grid-menu and avatar buttons, just left of them. The top bar
+    // puts its two 32px buttons (4px apart) 10px from the top and right
+    // edges, so the group ends 10 + 32 + 4 + 32 = 78px from the right; a
+    // further 10px gap gives 88px, and y centres the 30px pills on the 32px
+    // buttons.
+    HorizontalLayout {
+        x: parent.width - self.width - 88px;
+        y: 11px;
+        width: self.preferred-width;
+        height: 30px;
+        spacing: 10px;
+        StatusPill {
+            text: "DATA";
+            dot: root.has_rov_status
+                ? Theme.hud-ok
+                : (root.rov_listener_running ? Theme.hud-warn : Theme.hud-bad);
+        }
+        StatusPill {
+            text: !root.nmea_gps_running ? "GPS \u{00B7} OFF"
+                : root.nmea_has_fix ? "GPS"
+                : "GPS \u{00B7} NO FIX";
+            dot: root.nmea_gps_running
+                ? (root.nmea_has_fix ? Theme.hud-ok : Theme.hud-warn)
+                : Theme.hud-bad;
         }
     }
 
@@ -292,110 +372,20 @@ export component StreamPage inherits Rectangle {
         }
     }
 
-    // Bottom: ROV telemetry overlay bar
-    if root.has_rov_status : Rectangle {
-        width: parent.width;
-        height: 80px;
-        y: parent.height - self.height;
-        background: Theme.hud-panel-strong;
-
-        HorizontalBox {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-top: 8px;
-            padding-bottom: 8px;
-            spacing: 24px;
-
-            // Depth
-            VerticalBox {
-                spacing: 2px;
-                Text {
-                    text: "DEPTH";
-                    color: Theme.hud-label;
-                    font-size: 10px;
-                }
-                Text {
-                    text: root.rov_depth_short;
-                    color: Theme.hud-text;
-                    font-size: 22px;
-                }
-            }
-
-            // Temperature
-            VerticalBox {
-                spacing: 2px;
-                Text {
-                    text: "TEMP";
-                    color: Theme.hud-label;
-                    font-size: 10px;
-                }
-                Text {
-                    text: root.rov_temp_short;
-                    color: Theme.hud-highlight;
-                    font-size: 22px;
-                }
-            }
-
-            // Heading
-            VerticalBox {
-                spacing: 2px;
-                Text {
-                    text: "HDG";
-                    color: Theme.hud-label;
-                    font-size: 10px;
-                }
-                Text {
-                    text: root.rov_heading_short;
-                    color: Theme.hud-text;
-                    font-size: 22px;
-                }
-            }
-
-            // Attitude
-            VerticalBox {
-                spacing: 2px;
-                Text {
-                    text: "ATT";
-                    color: Theme.hud-label;
-                    font-size: 10px;
-                }
-                Text {
-                    text: root.rov_attitude_short;
-                    color: Theme.hud-text;
-                    font-size: 16px;
-                }
-            }
-
-            // Coordinates
-            VerticalBox {
-                spacing: 2px;
-                Text {
-                    text: "POS";
-                    color: Theme.hud-label;
-                    font-size: 10px;
-                }
-                Text {
-                    text: root.rov_coords_short;
-                    color: Theme.hud-text;
-                    font-size: 16px;
-                }
-            }
-
-            // Battery
-            VerticalBox {
-                spacing: 2px;
-                Text {
-                    text: "BAT";
-                    color: Theme.hud-label;
-                    font-size: 10px;
-                }
-                Text {
-                    text: root.rov_battery_short;
-                    color: Theme.hud-text;
-                    font-size: 16px;
-                }
-            }
-        }
+    // Bottom: ROV telemetry strip, six separate floating boxes (mockup
+    // 01-live-stream.svg).
+    if root.has_rov_status : HorizontalLayout {
+        x: 16px;
+        y: parent.height - self.height - 16px;
+        width: parent.width - 32px;
+        height: 72px;
+        spacing: 12px;
+        TelemetryTile { label: "DEPTH"; value: root.rov_depth_short; }
+        TelemetryTile { label: "TEMP"; value: root.rov_temp_short; }
+        TelemetryTile { label: "HDG"; value: root.rov_heading_short; }
+        TelemetryTile { label: "ATT"; value: root.rov_attitude_short; value-size: 16px; }
+        TelemetryTile { label: "POS"; value: root.rov_coords_short; value-size: 14px; }
+        TelemetryTile { label: "BAT"; value: root.rov_battery_short; }
     }
 
     // Modal help dialog, last child so it sits above everything else. The

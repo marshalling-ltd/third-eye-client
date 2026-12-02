@@ -1,0 +1,58 @@
+import { Theme } from "../theme.slint";
+
+// On/off switch with a label to its right (mockup 06-profile-settings.svg),
+// used in place of a checkbox for settings. Clicking the switch or its
+// label flips `checked` and fires `toggled`.
+export component Toggle inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+
+    // Fixed height so a layout never stretches it vertically (the track
+    // would then float in the middle of a tall, padded-looking box).
+    height: 20px;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    preferred-width: track.width + (root.text == "" ? 0px : 10px + label.preferred-width);
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    track := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 36px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.checked ? Theme.accent : Theme.border;
+        animate background { duration: 120ms; }
+
+        Rectangle {
+            x: root.checked ? parent.width - self.width - 2px : 2px;
+            y: 2px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: root.checked ? #ffffff : Theme.text-muted;
+            animate x { duration: 120ms; }
+        }
+    }
+
+    label := Text {
+        x: track.width + 10px;
+        y: 0px;
+        height: root.height;
+        text: root.text;
+        font-size: Theme.font-body;
+        color: Theme.text-primary;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}

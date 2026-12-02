@@ -258,6 +258,8 @@ export component AppWindow inherits Window {
     callback sign_in();
     callback sign_out();
     callback use_default_server_base_url();
+    callback save_settings();
+    callback discard_settings();
     callback check_for_updates();
     callback download_update();
 
@@ -595,6 +597,8 @@ export component AppWindow inherits Window {
                 check_for_updates => { root.check_for_updates(); }
                 download_update => { root.download_update(); }
                 recalibrate_rov_network => { root.recalibrate_rov_network(); }
+                save_settings => { root.save_settings(); }
+                discard_settings => { root.discard_settings(); }
                 device_rows: root.device_rows;
                 devices_status: root.devices_status;
                 device_action_in_progress: root.device_action_in_progress;

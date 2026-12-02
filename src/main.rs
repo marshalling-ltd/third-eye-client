@@ -4040,6 +4040,33 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
         apply_state_to_ui(&ui, &state);
     });
 
+    // Profile action bar: Save writes the settings fields to disk; Discard
+    // puts the last saved values back into them.
+    let ui_weak = ui.as_weak();
+    let state_for_save_settings = Rc::clone(&state);
+    let store_for_save_settings = Rc::clone(&store);
+    ui.on_save_settings(move || {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = state_for_save_settings.try_borrow_mut() else {
+            return;
+        };
+        pull_configuration_from_ui(&ui, &mut state, &store_for_save_settings);
+        apply_state_to_ui(&ui, &state);
+    });
+    let ui_weak = ui.as_weak();
+    let state_for_discard_settings = Rc::clone(&state);
+    ui.on_discard_settings(move || {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let Ok(state) = state_for_discard_settings.try_borrow() else {
+            return;
+        };
+        apply_state_to_ui(&ui, &state);
+    });
+
     let ui_weak = ui.as_weak();
     let state_for_default_server_url = Rc::clone(&state);
     let store_for_default_server_url = Rc::clone(&store);
