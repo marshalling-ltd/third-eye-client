@@ -880,6 +880,22 @@ impl NmeaGpsState {
         self.fixes_received
     }
 
+    /// Returns the Unix-ms timestamp of the most recent fix, or `None` if no
+    /// fix has arrived yet.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use third_eye_client::nmea::NmeaGpsState;
+    ///
+    /// let state = NmeaGpsState::default();
+    /// assert!(state.last_fix_at_ms().is_none());
+    /// ```
+    #[must_use]
+    pub fn last_fix_at_ms(&self) -> Option<i64> {
+        (self.last_fix_at_ms > 0).then_some(self.last_fix_at_ms)
+    }
+
     /// Returns `true` when the service is running and has received a fix
     /// within `stale_timeout_ms` milliseconds.
     ///
@@ -2103,6 +2119,14 @@ mod tests {
         // Stale timestamp falls outside the window.
         state.last_fix_at_ms = now_ms() - 20_000;
         assert!(!state.has_recent_fix(10_000));
+    }
+
+    #[test]
+    fn last_fix_at_ms_is_none_until_a_fix_arrives() {
+        let mut state = NmeaGpsState::default();
+        assert_eq!(state.last_fix_at_ms(), None);
+        state.last_fix_at_ms = 1_700_000_000_000;
+        assert_eq!(state.last_fix_at_ms(), Some(1_700_000_000_000));
     }
 
     #[test]

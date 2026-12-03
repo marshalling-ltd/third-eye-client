@@ -33,7 +33,7 @@ Built as a helper for [BioProtect](https://bioprotect-project.eu/about/), with t
 !!! tip "New here?"
     Follow the **Using the app** pages in order. You do not need to understand the code.
 
-1. [Install the app](guide/install.md)
+1. [Install the app](guide/install.md) and take [a look around](guide/app-tour.md)
 2. [Connect to the ROV](guide/connect.md) over Wi-Fi or a USB-to-Ethernet cable
 3. [Watch video and take photos](guide/video-and-capture.md)
 4. [Get GPS on the map](guide/gps.md)

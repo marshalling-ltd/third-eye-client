@@ -21,6 +21,25 @@ Built with Rust 🦀 and [Slint](https://slint.dev/) — native GUI on macOS, Wi
 
 It shows the live camera from the ROV, lets you take photos and videos, and puts your position on a map from a GPS at the surface.
 
+<img src="docs/assets/screenshots/app_stream_1_light.png" alt="Live ROV video with depth, temperature, heading, attitude, position and battery along the bottom">
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/screenshots/map_1_light.png" alt="Map with the surface GPS position and offline tiles">
+    </td>
+    <td width="50%">
+      <img src="docs/assets/screenshots/devices_1_light.png" alt="Editing a device: network, video, telemetry and capture settings">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Map with your surface GPS position</td>
+    <td align="center">Device settings in Profile</td>
+  </tr>
+</table>
+
+Dark and light themes are both built in. A short tour of the screens is in the [docs](https://marshalling-ltd.github.io/third-eye-client/guide/app-tour/).
+
 ## 🌊 Why this exists: BioProtect
 
 <img src="assets/bioprotect-logo.webp" alt="BioProtect logo" width="160" align="right">

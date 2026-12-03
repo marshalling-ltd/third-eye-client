@@ -19,9 +19,18 @@ theme:
     - content.action.edit
     - search.suggest
   palette:
-    scheme: default
-    primary: white
-    accent: indigo
+    - scheme: default
+      primary: white
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark theme
+    - scheme: slate
+      primary: black
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light theme
 
 exclude_docs: |
   agents/
@@ -52,6 +61,7 @@ nav:
   - Home: index.md
   - Using the app:
       - Install: guide/install.md
+      - The app at a glance: guide/app-tour.md
       - Connect to the ROV: guide/connect.md
       - Video and photos: guide/video-and-capture.md
       - GPS on the map: guide/gps.md

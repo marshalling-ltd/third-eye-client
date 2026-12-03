@@ -749,6 +749,74 @@ mod tests {
         assert!(!state.is_running());
     }
 
+    /// A loopback socket with one datagram already queued, plus a read
+    /// timeout so the worker loop can never block a test forever.
+    fn socket_with_queued_datagram(datagram: &[u8]) -> UdpSocket {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender
+            .send_to(datagram, socket.local_addr().unwrap())
+            .unwrap();
+        socket
+    }
+
+    #[test]
+    fn worker_loop_returns_when_receiver_is_gone_after_a_good_packet() {
+        let socket = socket_with_queued_datagram(&build_packet(&minimal_status_json()));
+        let (tx, rx) = mpsc::channel();
+        drop(rx);
+        // Returns instead of looping: the status could not be delivered.
+        udp_status_worker_loop(socket, Arc::new(AtomicBool::new(false)), tx);
+    }
+
+    #[test]
+    fn worker_loop_returns_when_receiver_is_gone_after_a_bad_packet() {
+        let socket = socket_with_queued_datagram(&[0x03, 0x00]);
+        let (tx, rx) = mpsc::channel();
+        drop(rx);
+        // Returns instead of looping: the parse error could not be delivered.
+        udp_status_worker_loop(socket, Arc::new(AtomicBool::new(false)), tx);
+    }
+
+    #[test]
+    fn worker_loop_ends_when_the_stop_flag_is_set() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_millis(10)))
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        udp_status_worker_loop(socket, Arc::new(AtomicBool::new(true)), tx);
+        assert!(matches!(rx.try_recv(), Ok(UdpStatusEvent::Ended)));
+    }
+
+    /// On Linux a connected UDP socket whose peer port is closed gets the
+    /// ICMP "port unreachable" back as `ConnectionRefused` on the next
+    /// receive, which is the hard-error path of the worker loop.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn worker_loop_reports_a_hard_receive_error_and_ends() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        socket.connect(("127.0.0.1", free_udp_port())).unwrap();
+        socket.send(b"ping").unwrap();
+
+        // Safety net: if no error ever arrives, stop the loop after 5 s so
+        // the assertion below fails instead of the test hanging.
+        let (tx, rx) = mpsc::channel();
+        udp_status_worker_loop(socket, Arc::new(AtomicBool::new(false)), tx);
+
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(UdpStatusEvent::Error(message)) if message.starts_with("UDP receive failed on port")
+        ));
+        assert!(matches!(rx.try_recv(), Ok(UdpStatusEvent::Ended)));
+    }
+
     #[test]
     fn poll_events_keeps_an_error_when_the_listener_ends() {
         let (tx, rx) = mpsc::channel();

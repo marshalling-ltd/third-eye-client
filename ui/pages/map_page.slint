@@ -55,6 +55,12 @@ export component MapPage inherits Rectangle {
     in property <string> scale_bar_text;
     in property <bool> nmea_gps_running: false;
     in property <bool> nmea_has_fix: false;
+    // 0 = NMEA, 1 = TAIP; shown on the GPS card.
+    in property <int> nmea_gps_protocol: 0;
+    // Age of the last GPS fix ("12s ago"), empty before the first one.
+    in property <string> nmea_last_fix_text;
+    // Size of the saved map tiles on disk ("412.0 MB"), for the attribution.
+    in property <string> tile_cache_size_text;
     // Whether the user is signed in to the third-eye server. Drives the
     // own-location pin's center: signed in shows the account avatar letter
     // (fun, personal), signed out falls back to the plain laptop icon.
@@ -331,254 +337,178 @@ export component MapPage inherits Rectangle {
             vertical-alignment: center;
         }
 
-        // Map control button group – top-right, dropped below the floating top
-        // bar (52px) so it clears the grid-menu and avatar buttons, leaving the
-        // same 10px gap used everywhere else.
+        // GPS card – top-left, level with the floating top bar's buttons
+        // (mockup 02-map.svg). Tappable: it's where the user looks to see
+        // whether GPS works, so it's also the place to start fixing it.
         Rectangle {
-            width: 46px;
-            height: 132px;
-            x: parent.width - self.width - 10px;
-            y: 52px;
-            border-radius: 12px;
-            background: Theme.hud-panel;
-            border-width: 1px;
-            border-color: #0a84ff44;
-
-            // Zoom-in button
-            Rectangle {
-                width: 40px;
-                height: 40px;
-                x: 3px;
-                y: 3px;
-                border-radius: 10px;
-                background: btn-plus-ta.pressed ? #0a84ff77 : btn-plus-ta.has-hover ? #0a84ff44 : #0a84ff18;
-                animate background { duration: 120ms; }
-                Text {
-                    text: "+";
-                    font-size: 26px;
-                    color: Theme.hud-text;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                btn-plus-ta := TouchArea {
-                    clicked => {
-                        root.map_zoom_in(
-                            map_fli.content-x,
-                            map_fli.content-y,
-                            map_canvas.width,
-                            map_canvas.height
-                        );
-                    }
-                }
-            }
-
-            // Separator
-            Rectangle {
-                width: 28px;
-                height: 1px;
-                x: (parent.width - self.width) / 2;
-                y: 44px;
-                background: #0a84ff33;
-            }
-
-            // Zoom-out button
-            Rectangle {
-                width: 40px;
-                height: 40px;
-                x: 3px;
-                y: 46px;
-                border-radius: 10px;
-                background: btn-minus-ta.pressed ? #0a84ff77 : btn-minus-ta.has-hover ? #0a84ff44 : #0a84ff18;
-                animate background { duration: 120ms; }
-                Text {
-                    text: "\u{2212}";
-                    font-size: 26px;
-                    color: Theme.hud-text;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                btn-minus-ta := TouchArea {
-                    clicked => {
-                        root.map_zoom_out(
-                            map_fli.content-x,
-                            map_fli.content-y,
-                            map_canvas.width,
-                            map_canvas.height
-                        );
-                    }
-                }
-            }
-
-            // Separator
-            Rectangle {
-                width: 28px;
-                height: 1px;
-                x: (parent.width - self.width) / 2;
-                y: 87px;
-                background: #0a84ff33;
-            }
-
-            // Center / locate button
-            Rectangle {
-                width: 40px;
-                height: 40px;
-                x: 3px;
-                y: 89px;
-                border-radius: 10px;
-                background: btn-center-ta.pressed ? #0a84ff77 : btn-center-ta.has-hover ? #0a84ff44 : #0a84ff18;
-                animate background { duration: 120ms; }
-
-                // Crosshair ring
-                Rectangle {
-                    width: 16px;
-                    height: 16px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    border-width: 2px;
-                    border-color: Theme.hud-text;
-                    border-radius: 8px;
-                    background: #00000000;
-                }
-                // Center dot
-                Rectangle {
-                    width: 4px;
-                    height: 4px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 2px;
-                    background: Theme.hud-text;
-                }
-                // Crosshair top
-                Rectangle {
-                    width: 2px;
-                    height: 5px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - 16px) / 2 - self.height;
-                    background: Theme.hud-text;
-                }
-                // Crosshair bottom
-                Rectangle {
-                    width: 2px;
-                    height: 5px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height + 16px) / 2;
-                    background: Theme.hud-text;
-                }
-                // Crosshair left
-                Rectangle {
-                    width: 5px;
-                    height: 2px;
-                    x: (parent.width - 16px) / 2 - self.width;
-                    y: (parent.height - self.height) / 2;
-                    background: Theme.hud-text;
-                }
-                // Crosshair right
-                Rectangle {
-                    width: 5px;
-                    height: 2px;
-                    x: (parent.width + 16px) / 2;
-                    y: (parent.height - self.height) / 2;
-                    background: Theme.hud-text;
-                }
-
-                btn-center-ta := TouchArea {
-                    clicked => {
-                        root.center_map_on_pin(
-                            map_fli.content-x,
-                            map_fli.content-y,
-                            map_canvas.width,
-                            map_canvas.height
-                        );
-                    }
-                }
-            }
-        }
-
-        // GPS status badge – bottom-left. Tappable: it's the place the user
-        // looks to see whether GPS is working, so it's also the most useful
-        // place to start fixing it from.
-        Rectangle {
-            width: 68px;
-            height: 28px;
             x: 10px;
-            y: parent.height - self.height - 10px;
-            border-radius: 8px;
-            background: nmea_ta.pressed
-                ? #0a84ff55
-                : (nmea_ta.has-hover ? #0a84ff33 : Theme.hud-panel);
+            y: 10px;
+            width: 236px;
+            height: 56px;
+            border-radius: 10px;
+            background: gps_ta.pressed ? #0a84ff55
+                : (gps_ta.has-hover ? #0a84ff33 : Theme.hud-panel);
             border-width: 1px;
-            border-color: root.nmea_has_fix ? #22cc4466 : #ff444466;
+            border-color: Theme.hud-border;
             animate background { duration: 120ms; }
 
-            Text {
-                text: "GPS";
-                color: Theme.hud-label;
-                font-size: 9px;
-                x: 8px;
-                vertical-alignment: center;
-            }
-            Text {
-                text: root.nmea_gps_running
-                    ? (root.nmea_has_fix ? "OK" : "..")
-                    : "--";
-                color: root.nmea_gps_running
+            Rectangle {
+                x: 16px;
+                y: 16px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.nmea_gps_running
                     ? (root.nmea_has_fix ? Theme.hud-ok : Theme.hud-warn)
                     : Theme.hud-bad;
-                font-size: 11px;
+            }
+            Text {
+                x: 32px;
+                y: 13px;
+                text: "GPS \u{00b7} " + (root.nmea_gps_protocol == 1 ? "TAIP" : "NMEA");
+                color: Theme.hud-text;
+                font-size: 10px;
                 font-weight: 700;
-                x: 42px;
-                vertical-alignment: center;
+                letter-spacing: 1px;
+            }
+            Text {
+                x: 16px;
+                y: 32px;
+                width: parent.width - 28px;
+                text: !root.nmea_gps_running ? "Not running \u{00b7} tap to set up"
+                    : (root.nmea_has_fix ? "Fix " + root.nmea_last_fix_text
+                        : (root.nmea_last_fix_text != ""
+                            ? "Fix lost \u{00b7} last " + root.nmea_last_fix_text
+                            : "Waiting for first fix"));
+                color: Theme.hud-label;
+                font-size: 12px;
+                overflow: elide;
             }
 
-            nmea_ta := TouchArea {
+            gps_ta := TouchArea {
                 clicked => { root.navigate_nmea(); }
             }
         }
 
-        // Scale legend – bottom-right
+        // Zoom and locate group – bottom-right, above the attribution.
         Rectangle {
-            width: 148px;
-            height: 30px;
-            x: parent.width - self.width - 10px;
-            y: parent.height - self.height - 10px;
-            border-radius: 6px;
+            width: 36px;
+            height: 110px;
+            x: parent.width - self.width - 16px;
+            y: parent.height - self.height - 50px;
+            border-radius: 8px;
             background: Theme.hud-panel;
             border-width: 1px;
-            border-color: #0a84ff44;
+            border-color: Theme.hud-border;
+            clip: true;
 
-            // Scale line
-            Rectangle {
-                width: root.scale_bar_width;
-                height: 2px;
-                x: (parent.width - self.width) / 2;
-                y: 6px;
-                background: Theme.hud-text;
+            VerticalLayout {
+                padding: 0px;
+                spacing: 0px;
+
+                Rectangle {
+                    background: plus_ta.pressed ? #0a84ff55 : (plus_ta.has-hover ? #0a84ff33 : transparent);
+                    Text {
+                        text: "+";
+                        font-size: 18px;
+                        color: Theme.hud-text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    plus_ta := TouchArea {
+                        clicked => {
+                            root.map_zoom_in(map_fli.content-x, map_fli.content-y, map_canvas.width, map_canvas.height);
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.hud-border; }
+                Rectangle {
+                    background: minus_ta.pressed ? #0a84ff55 : (minus_ta.has-hover ? #0a84ff33 : transparent);
+                    Text {
+                        text: "\u{2212}";
+                        font-size: 18px;
+                        color: Theme.hud-text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    minus_ta := TouchArea {
+                        clicked => {
+                            root.map_zoom_out(map_fli.content-x, map_fli.content-y, map_canvas.width, map_canvas.height);
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.hud-border; }
+                Rectangle {
+                    background: locate_ta.pressed ? #0a84ff55 : (locate_ta.has-hover ? #0a84ff33 : transparent);
+                    // Locate: accent ring with a centre dot.
+                    Rectangle {
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 7px;
+                        border-width: 2px;
+                        border-color: Theme.accent;
+                    }
+                    Rectangle {
+                        width: 5px;
+                        height: 5px;
+                        border-radius: 2.5px;
+                        background: Theme.accent;
+                    }
+                    locate_ta := TouchArea {
+                        clicked => {
+                            root.center_map_on_pin(map_fli.content-x, map_fli.content-y, map_canvas.width, map_canvas.height);
+                        }
+                    }
+                }
             }
-            // Left tick
-            Rectangle {
-                width: 2px;
-                height: 8px;
-                x: (parent.width - root.scale_bar_width) / 2;
-                y: 3px;
-                background: Theme.hud-text;
-            }
-            // Right tick
-            Rectangle {
-                width: 2px;
-                height: 8px;
-                x: (parent.width + root.scale_bar_width) / 2 - 1px;
-                y: 3px;
-                background: Theme.hud-text;
-            }
-            // Scale label
-            Text {
+        }
+
+        // Scale bar – bottom-left, drawn straight on the map: label above a
+        // line with end ticks.
+        Rectangle {
+            x: 16px;
+            y: parent.height - self.height - 24px;
+            width: max(root.scale_bar_width, scale_label.preferred-width) + 4px;
+            height: 26px;
+
+            scale_label := Text {
+                x: (root.scale_bar_width - self.width) / 2;
+                y: 0px;
                 text: root.scale_bar_text;
-                font-size: 11px;
+                font-size: 12px;
                 color: Theme.hud-text;
-                width: parent.width;
-                y: 12px;
-                horizontal-alignment: center;
             }
+            Rectangle {
+                x: 0px;
+                y: parent.height - 3px;
+                width: root.scale_bar_width;
+                height: 3px;
+                background: Theme.hud-text;
+            }
+            Rectangle {
+                x: 0px;
+                y: parent.height - 11px;
+                width: 2px;
+                height: 11px;
+                background: Theme.hud-text;
+            }
+            Rectangle {
+                x: root.scale_bar_width - 2px;
+                y: parent.height - 11px;
+                width: 2px;
+                height: 11px;
+                background: Theme.hud-text;
+            }
+        }
+
+        // Attribution – bottom-right corner.
+        Text {
+            x: parent.width - self.width - 16px;
+            y: parent.height - self.height - 10px;
+            text: "\u{00a9} OpenStreetMap contributors"
+                + (root.tile_cache_size_text != "" ? " \u{00b7} offline tiles " + root.tile_cache_size_text : "");
+            font-size: 10px;
+            color: Theme.hud-label;
         }
     }
 }

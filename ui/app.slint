@@ -3,9 +3,10 @@ import { Theme } from "theme.slint";
 import { FormField, TextField } from "components/form.slint";
 import { MapTile, MapPage, NearbyPin, AoiShape } from "pages/map_page.slint";
 import { StreamPage } from "pages/stream_page.slint";
+import { GpsPage } from "pages/gps_page.slint";
 import { MediaRow, MediaPage } from "pages/media_page.slint";
 import { DeviceRow } from "pages/devices/device_list.slint";
-import { ProfilePage } from "pages/profile/profile_page.slint";
+import { ProfilePage, SectionNav, Sections } from "pages/profile/profile_page.slint";
 import { TopBar } from "shell/top_bar.slint";
 
 export component AppWindow inherits Window {
@@ -20,9 +21,27 @@ export component AppWindow inherits Window {
     min-height: 400px;
 
     in-out property <int> active_screen: 0;
-    // Which Profile section is showing; kept here because ProfilePage is
-    // rebuilt each time the Profile screen opens.
-    property <int> profile_section: 0;
+    // Which Profile / Settings section is showing; kept here because
+    // ProfilePage is rebuilt each time the screen opens. Both screens are
+    // ProfilePage (active_screen 4), told apart by settings_mode; the GPS
+    // settings section is the GPS screen (active_screen 3).
+    property <bool> settings_mode: false;
+    property <int> profile_section: Sections.server;
+    property <int> settings_section: Sections.appearance;
+
+    function open_profile() {
+        root.settings_mode = false;
+        root.navigate_profile();
+    }
+    function open_settings_section(index: int) {
+        root.settings_mode = true;
+        root.settings_section = index;
+        if index == Sections.gps {
+            root.navigate_nmea();
+        } else if root.active_screen != 4 {
+            root.navigate_profile();
+        }
+    }
     // Read-only mirror of content_panel's actual laid-out size, polled from
     // Rust at startup to kick off an initial navigate_map() call when
     // Map is the default screen (see fn main()'s timer). A `changed`
@@ -71,6 +90,10 @@ export component AppWindow inherits Window {
     in-out property <string> nmea_server_host;
     in-out property <string> nmea_server_port;
     in-out property <string> nmea_stale_timeout: "10";
+    // Last fix as "42.9231 N  17.1702 E" and its age ("12s ago"); empty
+    // until the first fix arrives.
+    in-out property <string> nmea_position_text;
+    in-out property <string> nmea_last_fix_text;
 
     // Stream status for the overlay.
     in-out property <bool> stream_is_active: false;
@@ -310,248 +333,54 @@ export component AppWindow inherits Window {
             height: parent.height - self.y;
             background: Theme.background;
 
-            // GPS screen
-            if root.active_screen == 3 : ScrollView {
-                content-width: self.visible-width;
+            // GPS screen (mockup 07-gps.svg), shown as Settings' GPS section.
+            if root.active_screen == 3 : VerticalBox {
+              padding: 24px;
+              spacing: 16px;
 
-                VerticalBox {
-                    padding: 14px;
-                    spacing: 10px;
+              Text {
+                text: "Settings";
+                font-size: 22px;
+                font-weight: 700;
+                vertical-stretch: 0;
+              }
 
-                if root.active_screen == 3 : VerticalBox {
-                    spacing: 8px;
-                    vertical-stretch: 0;
-                    Text {
-                        text: "GPS";
-                        font-size: 24px;
-                    }
-                    Text {
-                        text: "Receive GPS data from a phone app via Bluetooth, TCP listen, or by connecting to a server.";
-                        wrap: word-wrap;
-                    }
+              HorizontalBox {
+                padding: 0px;
+                spacing: 24px;
+                vertical-stretch: 1;
 
-                    // --- Protocol selector ---
-                    Text { text: "GPS protocol:"; font-size: 13px; color: Theme.text-muted; }
-                    HorizontalBox {
-                        spacing: 6px;
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            height: 36px;
-                            border-radius: 6px;
-                            border-width: root.nmea_gps_protocol == 0 ? 2px : 1px;
-                            border-color: root.nmea_gps_protocol == 0 ? Theme.accent : Theme.border;
-                            background: root.nmea_gps_protocol == 0 ? #0a84ff18 : Theme.surface-input;
-                            Text {
-                                text: "NMEA";
-                                font-size: 13px;
-                                color: root.nmea_gps_protocol == 0 ? Theme.text-primary : Theme.text-muted;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            TouchArea {
-                                clicked => { root.set_nmea_gps_protocol(0); }
-                            }
-                        }
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            height: 36px;
-                            border-radius: 6px;
-                            border-width: root.nmea_gps_protocol == 1 ? 2px : 1px;
-                            border-color: root.nmea_gps_protocol == 1 ? Theme.accent : Theme.border;
-                            background: root.nmea_gps_protocol == 1 ? #0a84ff18 : Theme.surface-input;
-                            Text {
-                                text: "TAIP";
-                                font-size: 13px;
-                                color: root.nmea_gps_protocol == 1 ? Theme.text-primary : Theme.text-muted;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            TouchArea {
-                                clicked => { root.set_nmea_gps_protocol(1); }
-                            }
-                        }
-                    }
-
-                    // --- Connection mode selector ---
-                    Text { text: "Connection mode:"; font-size: 13px; color: Theme.text-muted; }
-                    HorizontalBox {
-                        spacing: 6px;
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            height: 36px;
-                            border-radius: 6px;
-                            border-width: root.nmea_gps_mode == 0 ? 2px : 1px;
-                            border-color: root.nmea_gps_mode == 0 ? Theme.accent : Theme.border;
-                            background: root.nmea_gps_mode == 0 ? #0a84ff18 : Theme.surface-input;
-                            Text {
-                                text: "TCP Listen";
-                                font-size: 13px;
-                                color: root.nmea_gps_mode == 0 ? Theme.text-primary : Theme.text-muted;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            TouchArea {
-                                clicked => { root.set_nmea_gps_mode(0); }
-                            }
-                        }
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            height: 36px;
-                            border-radius: 6px;
-                            border-width: root.nmea_gps_mode == 1 ? 2px : 1px;
-                            border-color: root.nmea_gps_mode == 1 ? Theme.accent : Theme.border;
-                            background: root.nmea_gps_mode == 1 ? #0a84ff18 : Theme.surface-input;
-                            Text {
-                                text: "Connect to TCP Server";
-                                font-size: 13px;
-                                color: root.nmea_gps_mode == 1 ? Theme.text-primary : Theme.text-muted;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            TouchArea {
-                                clicked => { root.set_nmea_gps_mode(1); }
-                            }
-                        }
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            height: 36px;
-                            border-radius: 6px;
-                            border-width: root.nmea_gps_mode == 2 ? 2px : 1px;
-                            border-color: root.nmea_gps_mode == 2 ? Theme.accent : Theme.border;
-                            background: root.nmea_gps_mode == 2 ? #0a84ff18 : Theme.surface-input;
-                            Text {
-                                text: "Bluetooth";
-                                font-size: 13px;
-                                color: root.nmea_gps_mode == 2 ? Theme.text-primary : Theme.text-muted;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            TouchArea {
-                                clicked => { root.set_nmea_gps_mode(2); }
-                            }
-                        }
-                    }
-
-                    // --- TCP Listen mode fields ---
-                    if root.nmea_gps_mode == 0 : VerticalBox {
-                        spacing: 8px;
-                        Text {
-                            text: "The laptop listens for incoming NMEA connections from a phone GPS app (e.g. GPS2IP, GPSd Forwarder). Configure the app to connect to the address and port shown below.";
-                            wrap: word-wrap;
-                            color: Theme.text-muted;
-                            font-size: 12px;
-                        }
-                        TextField { label: "TCP listen address (auto-detected, editable)"; value <=> root.nmea_local_ip; placeholder: "e.g. 192.168.43.5"; vertical-stretch: 0; }
-                        TextField { label: "TCP listen port"; value <=> root.nmea_gps_port; placeholder: "e.g. 11123"; vertical-stretch: 0; }
-                    }
-
-                    // --- Connect to Server mode fields ---
-                    if root.nmea_gps_mode == 1 : VerticalBox {
-                        spacing: 8px;
-                        Text {
-                            text: "Connect to a device running an NMEA server app (e.g. Android app like GPS Tether Server, ShareGPS). The laptop connects as a TCP client to the phone's IP and port.";
-                            wrap: word-wrap;
-                            color: Theme.text-muted;
-                            font-size: 12px;
-                        }
-                        TextField { label: "Phone server IP address"; value <=> root.nmea_server_host; placeholder: "e.g. 192.168.43.1"; vertical-stretch: 0; }
-                        TextField { label: "Phone server port"; value <=> root.nmea_server_port; placeholder: "e.g. 8080"; vertical-stretch: 0; }
-                    }
-
-                    // --- Bluetooth mode fields ---
-                    if root.nmea_gps_mode == 2 : VerticalBox {
-                        spacing: 8px;
-                        Text {
-                            text: "Connects to a GPS device via serial port (Bluetooth SPP or USB serial). The selected COM/serial port must be visible to the OS.";
-                            wrap: word-wrap;
-                            color: Theme.text-muted;
-                            font-size: 12px;
-                        }
-                        FormField {
-                            label: "Detected serial ports (Bluetooth/USB)";
-                            vertical-stretch: 0;
-                            ComboBox {
-                                model: root.nmea_serial_port_options;
-                                current-index <=> root.nmea_serial_port_index;
-                                enabled: root.nmea_serial_port_options.length > 0;
-                                height: Theme.control-height;
-                                selected(current-value) => {
-                                    root.select_nmea_serial_port(current-value);
-                                }
-                            }
-                        }
-                        TextField { label: "Manual serial-port override (optional)"; value <=> root.nmea_serial_port; placeholder: "COM7"; vertical-stretch: 0; }
-                        if root.nmea_serial_ports != "" : Text {
-                            text: "Detected serial ports (Bluetooth/USB): " + root.nmea_serial_ports + " (device must be powered on to connect)";
-                            wrap: word-wrap;
-                        }
-                        if root.nmea_serial_ports == "" : Text {
-                            text: "No serial ports detected. Pair the GPS in your OS Bluetooth settings (it appears here automatically) or attach it via USB.";
-                            wrap: word-wrap;
-                            color: #ff6666;
-                            font-size: 12px;
-                        }
-                    }
-
-                    // --- Stale timeout ---
-                    VerticalBox {
-                        spacing: 8px;
-                        TextField { label: "Stale fix timeout (minutes)"; value <=> root.nmea_stale_timeout; placeholder: "10"; vertical-stretch: 0; }
-                    }
-
-                    // --- Start / Stop ---
-                    if root.nmea_gps_mode == 2 : HorizontalBox {
-                        spacing: 8px;
-                        Button {
-                            horizontal-stretch: 1;
-                            text: "Start GPS";
-                            enabled: !root.nmea_gps_running && root.nmea_serial_port != "";
-                            clicked => { root.start_nmea_gps(); }
-                        }
-                        Button {
-                            horizontal-stretch: 1;
-                            text: "Stop";
-                            enabled: root.nmea_gps_running;
-                            clicked => { root.stop_nmea_gps(); }
-                        }
-                    }
-                    if root.nmea_gps_mode != 2 : HorizontalBox {
-                        spacing: 8px;
-                        Button {
-                            horizontal-stretch: 1;
-                            text: "Start GPS";
-                            enabled: !root.nmea_gps_running;
-                            clicked => { root.start_nmea_gps(); }
-                        }
-                        Button {
-                            horizontal-stretch: 1;
-                            text: "Stop GPS";
-                            enabled: root.nmea_gps_running;
-                            clicked => { root.stop_nmea_gps(); }
-                        }
-                    }
-                    HorizontalBox {
-                        spacing: 6px;
-                        Text {
-                            text: root.nmea_gps_running
-                                ? (root.nmea_has_fix ? "OK" : "..")
-                                : "--";
-                            color: root.nmea_gps_running
-                                ? (root.nmea_has_fix ? Theme.success : #ffaa00)
-                                : #ff4444;
-                            font-size: 14px;
-                            font-weight: 700;
-                        }
-                        Text {
-                            text: root.nmea_gps_status;
-                            wrap: word-wrap;
-                            vertical-alignment: center;
-                        }
-                    }
+                SectionNav {
+                    settings_mode: true;
+                    current: Sections.gps;
+                    picked(index) => { root.open_settings_section(index); }
                 }
-                Rectangle { vertical-stretch: 1; }
 
-                }
+              GpsPage {
+                horizontal-stretch: 1;
+                nmea_gps_port <=> root.nmea_gps_port;
+                nmea_gps_status: root.nmea_gps_status;
+                nmea_gps_running: root.nmea_gps_running;
+                nmea_has_fix: root.nmea_has_fix;
+                nmea_position_text: root.nmea_position_text;
+                nmea_last_fix_text: root.nmea_last_fix_text;
+                nmea_local_ip <=> root.nmea_local_ip;
+                nmea_serial_port_options: root.nmea_serial_port_options;
+                nmea_serial_port_index <=> root.nmea_serial_port_index;
+                nmea_serial_ports: root.nmea_serial_ports;
+                nmea_gps_mode: root.nmea_gps_mode;
+                nmea_gps_protocol: root.nmea_gps_protocol;
+                nmea_serial_port <=> root.nmea_serial_port;
+                nmea_server_host <=> root.nmea_server_host;
+                nmea_server_port <=> root.nmea_server_port;
+                nmea_stale_timeout <=> root.nmea_stale_timeout;
+                start_nmea_gps => { root.start_nmea_gps(); }
+                stop_nmea_gps => { root.stop_nmea_gps(); }
+                select_nmea_serial_port(port) => { root.select_nmea_serial_port(port); }
+                set_nmea_gps_mode(mode) => { root.set_nmea_gps_mode(mode); }
+                set_nmea_gps_protocol(protocol) => { root.set_nmea_gps_protocol(protocol); }
+              }
+              }
             }
 
             // Profile screen: account, Devices List+Detail, and (folded in
@@ -559,7 +388,15 @@ export component AppWindow inherits Window {
             // to be their own top-level Configuration screen, all reached
             // from the page's left section list.
             if root.active_screen == 4 : ProfilePage {
-                section <=> root.profile_section;
+                settings_mode: root.settings_mode;
+                section: root.settings_mode ? root.settings_section : root.profile_section;
+                picked(index) => {
+                    if root.settings_mode {
+                        root.open_settings_section(index);
+                    } else {
+                        root.profile_section = index;
+                    }
+                }
                 auth_is_signed_in: root.auth_is_signed_in;
                 auth_signed_in_as: root.auth_signed_in_as;
                 auth_status_text: root.auth_status_text;
@@ -693,7 +530,7 @@ export component AppWindow inherits Window {
                 rov_battery_short: root.rov_battery_short;
                 active_device_name: root.active_device_name;
                 capture_photo => { root.capture_photo(); }
-                navigate_profile => { root.navigate_profile(); }
+                navigate_profile => { root.open_profile(); }
                 recalibrate_rov_network => { root.recalibrate_rov_network(); }
             }
 
@@ -716,6 +553,9 @@ export component AppWindow inherits Window {
                 scale_bar_text: root.scale_bar_text;
                 nmea_gps_running: root.nmea_gps_running;
                 nmea_has_fix: root.nmea_has_fix;
+                nmea_gps_protocol: root.nmea_gps_protocol;
+                nmea_last_fix_text: root.nmea_last_fix_text;
+                tile_cache_size_text: root.tile_cache_size_text;
                 auth_is_signed_in: root.auth_is_signed_in;
                 avatar_text: root.auth_avatar_text;
                 map_flicked(a, b, c, d) => { root.map_flicked(a, b, c, d); }
@@ -726,7 +566,7 @@ export component AppWindow inherits Window {
                 map_pinch_zoom_update(a, b, c, d, e, f, g) => { root.map_pinch_zoom_update(a, b, c, d, e, f, g); }
                 map_pinch_zoom_end => { root.map_pinch_zoom_end(); }
                 center_map_on_pin(a, b, c, d) => { root.center_map_on_pin(a, b, c, d); }
-                navigate_nmea => { root.navigate_nmea(); }
+                navigate_nmea => { root.open_settings_section(Sections.gps); }
             }
         }
 
@@ -740,11 +580,12 @@ export component AppWindow inherits Window {
             auth_is_signed_in: root.auth_is_signed_in;
             avatar_text: root.auth_avatar_text;
             active_screen: root.active_screen;
-            navigate_profile => { root.navigate_profile(); }
+            settings_mode: root.settings_mode;
+            navigate_profile => { root.open_profile(); }
             navigate_map => { root.navigate_map(content_panel.width, content_panel.height); }
             navigate_stream => { root.navigate_stream(); }
             navigate_media => { root.navigate_media(); }
-            navigate_nmea => { root.navigate_nmea(); }
+            navigate_settings => { root.open_settings_section(root.settings_section); }
         }
     }
 }

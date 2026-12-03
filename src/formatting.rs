@@ -102,6 +102,14 @@ pub fn format_relative_age(now_ms: i64, ts_ms: i64) -> String {
     }
 }
 
+/// Formats a position with hemisphere letters, e.g. "42.9231 N  17.1702 E".
+#[must_use]
+pub fn format_lat_lon_hemisphere(lat: f64, lon: f64) -> String {
+    let ns = if lat < 0.0 { 'S' } else { 'N' };
+    let ew = if lon < 0.0 { 'W' } else { 'E' };
+    format!("{:.4} {ns}  {:.4} {ew}", lat.abs(), lon.abs())
+}
+
 /// True if `name`'s extension is a still-image format the app can preview.
 #[must_use]
 pub fn is_image_name(name: &str) -> bool {
@@ -152,6 +160,18 @@ pub fn build_media_download_url(rov_http_base: &str, name: &str) -> Result<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_lat_lon_hemisphere_uses_letters_for_sign() {
+        assert_eq!(
+            format_lat_lon_hemisphere(42.92314, 17.17021),
+            "42.9231 N  17.1702 E"
+        );
+        assert_eq!(
+            format_lat_lon_hemisphere(-33.5, -70.25),
+            "33.5000 S  70.2500 W"
+        );
+    }
 
     // ---- parse_stale_timeout_ms ------------------------------------------
 

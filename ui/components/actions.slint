@@ -1,0 +1,56 @@
+import { Theme } from "../theme.slint";
+
+// Fixed bottom action bar (mockups 03-media.svg, 07-gps.svg): a 64px strip in
+// the bar colour with a hairline on top. Children are laid out in a row;
+// put a stretching Rectangle between them to push buttons to the right.
+export component ActionBar inherits Rectangle {
+    in property <length> side-padding: Theme.space-xl;
+
+    height: 64px;
+    vertical-stretch: 0;
+    background: Theme.bar;
+
+    Rectangle {
+        y: 0px;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        padding-left: root.side-padding;
+        padding-right: root.side-padding;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: Theme.space-m;
+        @children
+    }
+}
+
+// Red outlined button for destructive actions (Delete, Stop GPS).
+export component DangerButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    min-width: label.preferred-width + 32px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: root.enabled ? Theme.danger : Theme.border;
+    background: root.enabled && touch.has-hover ? Theme.danger.with-alpha(0.12) : transparent;
+    animate background { duration: 100ms; }
+
+    label := Text {
+        text: root.text;
+        color: root.enabled ? Theme.danger : Theme.text-disabled;
+        font-size: Theme.font-body;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}

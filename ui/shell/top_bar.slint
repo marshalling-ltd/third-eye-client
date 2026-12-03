@@ -64,7 +64,9 @@ export component TopBar inherits Rectangle {
     callback navigate_map();
     callback navigate_stream();
     callback navigate_media();
-    callback navigate_nmea();
+    callback navigate_settings();
+    // Profile and Settings are both active_screen 4 (GPS settings is 3).
+    in property <bool> settings_mode: false;
 
     // Draws the bar directly over the page content instead of above it, used by
     // the full-bleed Map so the map runs edge to edge and the logo sits
@@ -190,18 +192,17 @@ export component TopBar inherits Rectangle {
                     active: root.active_screen == 2;
                     activated => { root.navigate_media(); nav_popup.close(); }
                 }
-                NavMenuItem {
-                    label: "GPS";
-                    active: root.active_screen == 3;
-                    activated => { root.navigate_nmea(); nav_popup.close(); }
-                }
-
                 Rectangle { height: 1px; background: Theme.border; }
 
                 NavMenuItem {
                     label: "Profile";
-                    active: root.active_screen == 4;
+                    active: root.active_screen == 4 && !root.settings_mode;
                     activated => { root.navigate_profile(); nav_popup.close(); }
+                }
+                NavMenuItem {
+                    label: "Settings";
+                    active: root.active_screen == 3 || (root.active_screen == 4 && root.settings_mode);
+                    activated => { root.navigate_settings(); nav_popup.close(); }
                 }
             }
         }

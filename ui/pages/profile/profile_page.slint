@@ -39,6 +39,55 @@ component SectionNavItem inherits Rectangle {
     }
 }
 
+// Section indices shared by the Profile and Settings screens. GPS has no
+// card of its own here: it's the GPS screen, shown beside the same list.
+export global Sections {
+    out property <int> account: 0;
+    out property <int> devices: 1;
+    out property <int> server: 2;
+    out property <int> video-rov: 3;
+    out property <int> map-tiles: 4;
+    out property <int> appearance: 5;
+    out property <int> updates: 6;
+    out property <int> gps: 7;
+}
+
+export struct SectionEntry {
+    label: string,
+    index: int,
+}
+
+// The left section list for the Profile or Settings screen.
+export component SectionNav inherits VerticalBox {
+    in property <bool> settings_mode: false;
+    in property <int> current: 0;
+    callback picked(int);
+
+    out property <[SectionEntry]> entries: root.settings_mode
+        ? [
+            { label: "Appearance", index: Sections.appearance },
+            { label: "GPS", index: Sections.gps },
+            { label: "Offline map tiles", index: Sections.map-tiles },
+            { label: "Video and ROV", index: Sections.video-rov },
+            { label: "Application updates", index: Sections.updates },
+        ]
+        : [
+            { label: "Server", index: Sections.server },
+            { label: "Account", index: Sections.account },
+            { label: "Devices", index: Sections.devices },
+        ];
+
+    width: 200px;
+    padding: 0px;
+    spacing: 2px;
+    for entry in root.entries : SectionNavItem {
+        label: entry.label;
+        active: entry.index == root.current;
+        activated => { root.picked(entry.index); }
+    }
+    Rectangle { vertical-stretch: 1; }
+}
+
 // A rounded card holding one section's content: a title, an optional
 // muted description, then whatever the section puts inside it.
 component SettingsCard inherits Rectangle {
@@ -68,30 +117,20 @@ component SettingsCard inherits Rectangle {
 // screen's label sits the same distance above its box.
 component SettingsField inherits TextField {}
 
-// Profile page (mockup 06-profile-settings.svg): a section list on the
-// left and the selected section's content on the right. It holds the
-// account, the Devices List+Detail flow, and every app setting (formerly a
-// standalone Configuration screen). Devices and settings live under
-// Profile rather than as top-level workspace sections, since they're
-// per-account / per-install resources rather than workspace views like
-// Map/Stream/Media.
+// Profile and Settings page (mockup 06-profile-settings.svg): a section
+// list on the left and the selected section's content on the right.
+// Profile holds Server, Account and the Devices List+Detail flow; Settings
+// (settings_mode) holds the app settings. Picking GPS in Settings calls
+// picked(Sections.gps) and the app window shows the GPS screen instead.
 //
-// To add a section: append its title to `sections` and add an
-// `if root.section == <index>` block below.
+// To add a section: add its index to `Sections`, its entry to SectionNav,
+// and an `if root.section == <index>` block below.
 export component ProfilePage inherits VerticalBox {
-    // Index into `sections` of the section that's showing. in-out so the
-    // app window can keep it while the user moves between screens.
-    in-out property <int> section: 0;
-    out property <[string]> sections: [
-        "Account",
-        "Devices",
-        "Server",
-        "Video and ROV",
-        "Offline map tiles",
-        "Appearance",
-        "Application updates",
-        "ROV network",
-    ];
+    // Which `Sections` index is showing. Owned by the app window so it's
+    // kept while the user moves between screens; picked() asks to change it.
+    in property <int> section: 0;
+    in property <bool> settings_mode: false;
+    callback picked(int);
 
     // --- Account ---
     in property <bool> auth_is_signed_in: false;
@@ -190,7 +229,7 @@ export component ProfilePage inherits VerticalBox {
     spacing: 16px;
 
     Text {
-        text: "Profile";
+        text: root.settings_mode ? "Settings" : "Profile";
         font-size: 22px;
         font-weight: 700;
         vertical-stretch: 0;
@@ -202,16 +241,10 @@ export component ProfilePage inherits VerticalBox {
         vertical-stretch: 1;
 
         // --- Left: the section list ---
-        VerticalBox {
-            width: 200px;
-            padding: 0px;
-            spacing: 2px;
-            for title[i] in root.sections : SectionNavItem {
-                label: title;
-                active: i == root.section;
-                activated => { root.section = i; }
-            }
-            Rectangle { vertical-stretch: 1; }
+        SectionNav {
+            settings_mode: root.settings_mode;
+            current: root.section;
+            picked(index) => { root.picked(index); }
         }
 
         // --- Right: the selected section ---
@@ -457,7 +490,7 @@ export component ProfilePage inherits VerticalBox {
                     }
 
                     // --- ROV network ---
-                    if root.section == 7 : SettingsCard {
+                    if root.section == 3 : SettingsCard {
                         title: "ROV network";
                         description: "Re-detects whether the ROV (192.168.1.88) is reached over its WiFi or a USB-ethernet cable, and moves telemetry and video onto that link. Nothing is changed on this computer and no admin password is needed.";
                         HorizontalBox {

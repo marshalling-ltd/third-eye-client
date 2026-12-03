@@ -49,8 +49,8 @@ use third_eye_client::camera::{
     CameraApiClient, CameraTimeouts, MediaInfo, MediaScene, PhotoFormat,
 };
 use third_eye_client::formatting::{
-    build_media_download_url, format_bytes, format_epoch_ms_datetime, format_relative_age,
-    is_image_name, is_video_name, parse_stale_timeout_ms,
+    build_media_download_url, format_bytes, format_epoch_ms_datetime, format_lat_lon_hemisphere,
+    format_relative_age, is_image_name, is_video_name, parse_stale_timeout_ms,
 };
 use third_eye_client::network::{
     AddressSetup, HostOs, LinkWatcher, RovLink, address_setup, address_setup_hint,
@@ -728,6 +728,10 @@ struct ThirdEyeState {
     running_build_info: String,
     /// Human-readable current tile cache size (e.g. "42.3 MB").
     tile_cache_size_text: String,
+    /// When the tile cache size was last re-read while tiles were loading.
+    tile_cache_size_refreshed: Option<Instant>,
+    /// Tiles arrived since the cache size was last re-read.
+    tile_cache_size_dirty: bool,
     media: MediaUiState,
     devices: DevicesUiState,
     /// Unix-ms timestamp of the last successful location fix.
@@ -884,6 +888,8 @@ impl ThirdEyeState {
             attached_metadata_text: String::new(),
             running_build_info: detect_running_build_info(),
             tile_cache_size_text: String::new(),
+            tile_cache_size_refreshed: None,
+            tile_cache_size_dirty: false,
             media,
             devices: DevicesUiState::new(store),
             location_detected_at_ms: 0,
@@ -1207,10 +1213,7 @@ fn apply_state_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
     ui.set_nmea_server_host(state.config.nmea_server_host.clone().into());
     ui.set_nmea_server_port(state.config.nmea_server_port.clone().into());
     ui.set_nmea_stale_timeout(state.config.nmea_stale_timeout.clone().into());
-    ui.set_nmea_gps_status(state.nmea_gps.status_text().to_owned().into());
-    ui.set_nmea_gps_running(state.nmea_gps.is_running());
-    let stale_ms = parse_stale_timeout_ms(&state.config.nmea_stale_timeout);
-    ui.set_nmea_has_fix(state.nmea_gps.has_recent_fix(stale_ms));
+    apply_nmea_status_to_ui(ui, state);
     // Only populate the IP field if the user hasn't typed anything yet.
     if ui.get_nmea_local_ip().is_empty() {
         ui.set_nmea_local_ip(detect_local_ip().unwrap_or_default().into());
@@ -1343,6 +1346,22 @@ fn apply_devices_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
         ui.set_device_name_draft("".into());
         apply_device_config_draft_to_ui(ui, &DeviceConfigDraft::default());
     }
+}
+
+/// Human-readable size of the on-disk map tile cache ("" if unreadable).
+fn tile_cache_size_text(store: &AppStore) -> String {
+    store
+        .tile_cache()
+        .total_size()
+        .ok()
+        .map_or_default(|bytes| {
+            let mb = bytes as f64 / (1024.0 * 1024.0);
+            if mb < 0.1 {
+                format!("{} KB", bytes / 1024)
+            } else {
+                format!("{mb:.1} MB")
+            }
+        })
 }
 
 /// Reflects an [`ApiError`] from any server call back into the auth UI state.
@@ -2463,18 +2482,7 @@ fn pull_configuration_from_ui(ui: &AppWindow, state: &mut ThirdEyeState, store: 
         state.map_tiles.set_disk_cache(None, 0);
     }
     // Refresh the human-readable cache size for the config UI.
-    state.tile_cache_size_text = store
-        .tile_cache()
-        .total_size()
-        .ok()
-        .map_or_default(|bytes| {
-            let mb = bytes as f64 / (1024.0 * 1024.0);
-            if mb < 0.1 {
-                format!("{} KB", bytes / 1024)
-            } else {
-                format!("{mb:.1} MB")
-            }
-        });
+    state.tile_cache_size_text = tile_cache_size_text(store);
     state.auth.email = ui.get_auth_email().to_string();
     state.auth.password = ui.get_auth_password().to_string();
     if let Err(err) = store.config().save_client(&state.config.to_client_config()) {
@@ -2521,6 +2529,8 @@ fn detect_local_ip() -> Option<String> {
 
 /// How often the open Bluetooth GPS screen rescans for newly paired devices.
 const NMEA_PORT_RESCAN_INTERVAL: Duration = Duration::from_secs(3);
+/// How often the map re-reads the tile cache size while tiles keep arriving.
+const TILE_CACHE_SIZE_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
 fn collect_nmea_serial_candidates() -> Vec<String> {
     let mut ordered = Vec::<String>::new();
@@ -3102,6 +3112,24 @@ fn apply_media_runtime_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
     } else {
         ui.set_has_media_preview(false);
     }
+}
+
+/// Pushes the GPS receiver's live status (running, fix freshness, last
+/// position and fix age) to the GPS page and the map's GPS badge.
+fn apply_nmea_status_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
+    let gps = &state.nmea_gps;
+    ui.set_nmea_gps_status(gps.status_text().to_owned().into());
+    ui.set_nmea_gps_running(gps.is_running());
+    let stale_ms = parse_stale_timeout_ms(&state.config.nmea_stale_timeout);
+    ui.set_nmea_has_fix(gps.has_recent_fix(stale_ms));
+    let position = gps
+        .latest_location()
+        .map_or_default(|(lat, lon)| format_lat_lon_hemisphere(lat, lon));
+    ui.set_nmea_position_text(position.into());
+    let last_fix = gps
+        .last_fix_at_ms()
+        .map_or_default(|ts| format_relative_age(current_unix_ms(), ts));
+    ui.set_nmea_last_fix_text(last_fix.into());
 }
 
 fn current_unix_ms() -> i64 {
@@ -5861,6 +5889,25 @@ fn main() -> Result<()> {
             if map_changed || has_map_error || anim_active {
                 apply_map_runtime_to_ui(&ui, &state);
             }
+            // New tiles may have been written to the disk cache; keep the
+            // map's "offline tiles" size in step (throttled, it's a SUM query).
+            if map_changed {
+                state.tile_cache_size_dirty = true;
+            }
+            if state.tile_cache_size_dirty
+                && state.config.use_saved_map_tiles()
+                && state
+                    .tile_cache_size_refreshed
+                    .is_none_or(|t| t.elapsed() >= TILE_CACHE_SIZE_REFRESH_INTERVAL)
+            {
+                state.tile_cache_size_refreshed = Some(Instant::now());
+                state.tile_cache_size_dirty = false;
+                let text = tile_cache_size_text(&poll_store);
+                if text != state.tile_cache_size_text {
+                    ui.set_tile_cache_size_text(text.clone().into());
+                    state.tile_cache_size_text = text;
+                }
+            }
             state.rov_status.poll_events();
             // While the Bluetooth GPS mode is open, notice devices that get
             // paired or plugged in and select the new one, so the user never
@@ -5976,10 +6023,7 @@ fn main() -> Result<()> {
                     }
                 }
             }
-            ui.set_nmea_gps_status(state.nmea_gps.status_text().to_owned().into());
-            ui.set_nmea_gps_running(state.nmea_gps.is_running());
-            let stale_ms = parse_stale_timeout_ms(&state.config.nmea_stale_timeout);
-            ui.set_nmea_has_fix(state.nmea_gps.has_recent_fix(stale_ms));
+            apply_nmea_status_to_ui(&ui, &state);
             apply_stream_and_rov_runtime_to_ui(&ui, &state);
             let auto_update_started = state.poll_auto_update_check();
             let media_changed = poll_media_events(&mut state, &poll_store);

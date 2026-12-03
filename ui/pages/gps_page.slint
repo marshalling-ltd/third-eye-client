@@ -1,0 +1,263 @@
+import { Button, ComboBox, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { FormField, StatusPill, TextField } from "../components/form.slint";
+import { ActionBar, DangerButton } from "../components/actions.slint";
+
+// Pill switch over an int index, used for the protocol and connection mode
+// pickers. `picked` fires with the tapped index; the owner stores it.
+component IndexSegments inherits Rectangle {
+    in property <[string]> labels;
+    in property <int> current: 0;
+    callback picked(int);
+
+    height: Theme.control-height;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface-input;
+
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        for label[i] in root.labels : Rectangle {
+            property <bool> on: i == root.current;
+            horizontal-stretch: 1;
+            border-radius: Theme.radius - 1px;
+            background: self.on ? Theme.accent : (touch.has-hover ? Theme.hover : transparent);
+            Text {
+                text: label;
+                color: parent.on ? #ffffff : Theme.text-muted;
+                font-size: Theme.font-body;
+                font-weight: parent.on ? 600 : 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            touch := TouchArea {
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+}
+
+component GpsCard inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    background: Theme.surface;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: Theme.space-m;
+        Text { text: root.title; font-size: Theme.font-section; font-weight: 700; }
+        if root.description != "" : Text {
+            text: root.description;
+            wrap: word-wrap;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+        }
+        @children
+    }
+}
+
+// Small caps label over a bold value, as in the Status card.
+component StatusValue inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: Theme.space-xs;
+    horizontal-stretch: 1;
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 1px;
+    }
+    Text {
+        text: root.value != "" ? root.value : "\u{2014}";
+        color: Theme.text-primary;
+        font-size: Theme.font-body;
+        font-weight: 700;
+        overflow: elide;
+    }
+}
+
+// GPS receiver settings and status (mockup 07-gps.svg): a centred column of
+// cards (Source, the selected connection mode's fields, Status) over a
+// fixed bottom action bar with Stop / Start.
+export component GpsPage inherits VerticalLayout {
+    in-out property <string> nmea_gps_port;
+    in property <string> nmea_gps_status;
+    in property <bool> nmea_gps_running: false;
+    in property <bool> nmea_has_fix: false;
+    in property <string> nmea_position_text;
+    in property <string> nmea_last_fix_text;
+    in-out property <string> nmea_local_ip;
+    in property <[string]> nmea_serial_port_options;
+    in-out property <int> nmea_serial_port_index: -1;
+    in property <string> nmea_serial_ports;
+    in property <int> nmea_gps_mode: 0;
+    in property <int> nmea_gps_protocol: 0;
+    in-out property <string> nmea_serial_port;
+    in-out property <string> nmea_server_host;
+    in-out property <string> nmea_server_port;
+    in-out property <string> nmea_stale_timeout;
+
+    callback start_nmea_gps();
+    callback stop_nmea_gps();
+    callback select_nmea_serial_port(string);
+    callback set_nmea_gps_mode(int);
+    callback set_nmea_gps_protocol(int);
+
+    // Shown beside the Settings section list, so the content and action bar
+    // run flush with that pane like the other Settings sections. (A
+    // width-based centring would loop with the surrounding layout.)
+    property <length> side-padding: 0px;
+    property <string> protocol-name: root.nmea_gps_protocol == 1 ? "TAIP" : "NMEA";
+
+    ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+
+        VerticalLayout {
+            padding-left: root.side-padding;
+            padding-right: root.side-padding;
+            padding-top: Theme.space-xl;
+            padding-bottom: Theme.space-xl;
+            spacing: Theme.space-m;
+
+            // --- Header: title, description, fix pill ---
+            HorizontalLayout {
+                spacing: Theme.space-m;
+                VerticalLayout {
+                    spacing: Theme.space-xs;
+                    horizontal-stretch: 1;
+                    Text { text: "GPS"; font-size: Theme.font-title; font-weight: 700; }
+                    Text {
+                        text: "Receive GPS data from a phone app via Bluetooth, TCP listen, or by connecting to a server.";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-label;
+                        wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    StatusPill {
+                        text: !root.nmea_gps_running ? "STOPPED"
+                            : (root.nmea_has_fix ? "FIX" : "WAITING FOR FIX");
+                        tint: !root.nmea_gps_running ? Theme.text-muted
+                            : (root.nmea_has_fix ? Theme.success : Theme.hud-warn);
+                    }
+                }
+            }
+
+            // --- Source ---
+            GpsCard {
+                title: "Source";
+                HorizontalLayout {
+                    spacing: Theme.space-l;
+                    FormField {
+                        label: "GPS protocol";
+                        horizontal-stretch: 1;
+                        IndexSegments {
+                            labels: ["NMEA", "TAIP"];
+                            current: root.nmea_gps_protocol;
+                            picked(i) => { root.set_nmea_gps_protocol(i); }
+                        }
+                    }
+                    FormField {
+                        label: "Connection mode";
+                        horizontal-stretch: 3;
+                        IndexSegments {
+                            labels: ["TCP Listen", "Connect to TCP Server", "Bluetooth"];
+                            current: root.nmea_gps_mode;
+                            picked(i) => { root.set_nmea_gps_mode(i); }
+                        }
+                    }
+                }
+            }
+
+            // --- Connection: only the selected mode's fields ---
+            if root.nmea_gps_mode == 0 : GpsCard {
+                title: "TCP Listen";
+                description: "The laptop listens for incoming " + root.protocol-name + " connections from a phone GPS app (e.g. GPS2IP, GPSd Forwarder). Configure the app to connect to the address and port shown below.";
+                HorizontalLayout {
+                    spacing: Theme.space-l;
+                    TextField { horizontal-stretch: 2; label: "Listen address (auto-detected, editable)"; value <=> root.nmea_local_ip; placeholder: "e.g. 192.168.43.5"; }
+                    TextField { horizontal-stretch: 1; label: "Listen port"; value <=> root.nmea_gps_port; placeholder: "e.g. 11123"; input-type: InputType.number; }
+                    TextField { horizontal-stretch: 1; label: "Stale fix timeout (min)"; value <=> root.nmea_stale_timeout; placeholder: "10"; input-type: InputType.number; }
+                }
+            }
+            if root.nmea_gps_mode == 1 : GpsCard {
+                title: "Connect to TCP Server";
+                description: "Connect to a device running a GPS server app (e.g. GPS Tether Server, ShareGPS). The laptop connects as a TCP client to the phone's IP and port.";
+                HorizontalLayout {
+                    spacing: Theme.space-l;
+                    TextField { horizontal-stretch: 2; label: "Phone server IP address"; value <=> root.nmea_server_host; placeholder: "e.g. 192.168.43.1"; }
+                    TextField { horizontal-stretch: 1; label: "Phone server port"; value <=> root.nmea_server_port; placeholder: "e.g. 8080"; input-type: InputType.number; }
+                    TextField { horizontal-stretch: 1; label: "Stale fix timeout (min)"; value <=> root.nmea_stale_timeout; placeholder: "10"; input-type: InputType.number; }
+                }
+            }
+            if root.nmea_gps_mode == 2 : GpsCard {
+                title: "Bluetooth";
+                description: "Connects to a GPS device via serial port (Bluetooth SPP or USB serial). The selected port must be visible to the OS.";
+                HorizontalLayout {
+                    spacing: Theme.space-l;
+                    FormField {
+                        horizontal-stretch: 2;
+                        label: "Detected serial ports (Bluetooth/USB)";
+                        ComboBox {
+                            model: root.nmea_serial_port_options;
+                            current-index <=> root.nmea_serial_port_index;
+                            enabled: root.nmea_serial_port_options.length > 0;
+                            height: Theme.control-height;
+                            selected(current-value) => {
+                                root.select_nmea_serial_port(current-value);
+                            }
+                        }
+                    }
+                    TextField { horizontal-stretch: 1; label: "Manual port override (optional)"; value <=> root.nmea_serial_port; placeholder: "COM7"; }
+                    TextField { horizontal-stretch: 1; label: "Stale fix timeout (min)"; value <=> root.nmea_stale_timeout; placeholder: "10"; input-type: InputType.number; }
+                }
+                Text {
+                    text: root.nmea_serial_ports != ""
+                        ? "The device must be powered on to connect."
+                        : "No serial ports detected. Pair the GPS in your OS Bluetooth settings (it appears here automatically) or attach it via USB.";
+                    wrap: word-wrap;
+                    color: root.nmea_serial_ports != "" ? Theme.text-muted : Theme.danger;
+                    font-size: Theme.font-caption;
+                }
+            }
+
+            // --- Status ---
+            GpsCard {
+                title: "Status";
+                HorizontalLayout {
+                    spacing: Theme.space-l;
+                    StatusValue { label: "POSITION"; value: root.nmea_position_text; }
+                    StatusValue { label: "LAST FIX"; value: root.nmea_last_fix_text; }
+                    StatusValue { label: "CONNECTION"; value: root.nmea_gps_status; }
+                }
+            }
+        }
+    }
+
+    ActionBar {
+        side-padding: root.side-padding;
+        Rectangle { horizontal-stretch: 1; }
+        DangerButton {
+            text: "Stop GPS";
+            enabled: root.nmea_gps_running;
+            clicked => { root.stop_nmea_gps(); }
+        }
+        Button {
+            text: "Start GPS";
+            primary: true;
+            enabled: !root.nmea_gps_running
+                && (root.nmea_gps_mode != 2 || root.nmea_serial_port != "");
+            clicked => { root.start_nmea_gps(); }
+        }
+    }
+}
