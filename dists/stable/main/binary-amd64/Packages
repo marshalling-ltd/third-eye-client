@@ -1,0 +1,54 @@
+Package: third-eye-client
+Version: 0.1.14
+Architecture: amd64
+Maintainer: Marshalling <noreply@marshalling.eu>
+Installed-Size: 227844
+Depends: libc6 (>= 2.35), libdbus-1-3 (>= 1.9.14), libfontconfig1 (>= 2.12.6), libgcc-s1 (>= 4.2), libudev1 (>= 183), libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libegl1, libgl1
+Filename: pool/main/t/third-eye-client/third-eye-client_0.1.14_amd64.deb
+Size: 71390228
+MD5sum: c26607ecac4dffed664292460efc5494
+SHA1: ad718d9a8da3b673ba6242606f62b547a2deb2f1
+SHA256: 3715331184da3c888442f96d95eff5a8402f7ac47ab3a5c49d905c8c69ce26e9
+Section: video
+Priority: optional
+Description: Third Eye desktop client
+ Desktop companion for Third Eye devices. Connects over
+ Bluetooth or the network to show the device on a live map, display
+ its telemetry, and play and record its live video stream.
+
+Package: third-eye-client
+Version: 0.1.15
+Architecture: amd64
+Maintainer: Marshalling <noreply@marshalling.eu>
+Installed-Size: 228364
+Depends: libc6 (>= 2.35), libdbus-1-3 (>= 1.9.14), libfontconfig1 (>= 2.12.6), libgcc-s1 (>= 4.2), libudev1 (>= 183), libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libegl1, libgl1
+Filename: pool/main/t/third-eye-client/third-eye-client_0.1.15_amd64.deb
+Size: 71435620
+MD5sum: 9b2cbf3bb958fa4bd963e528e10d4b99
+SHA1: 19edcc65a8e128f8d9625206fd36662f9aa57520
+SHA256: 0f4c327604b7d4677ee960b1f7130768fe8b838b67e28b48a61b3ede1ed6d47f
+Section: video
+Priority: optional
+Description: Third Eye desktop client
+ Desktop companion for Third Eye devices. Connects over
+ Bluetooth or the network to show the device on a live map, display
+ its telemetry, and play and record its live video stream.
+
+Package: third-eye-client
+Version: 0.1.16
+Architecture: amd64
+Maintainer: Marshalling <noreply@marshalling.eu>
+Installed-Size: 228860
+Depends: libc6 (>= 2.35), libdbus-1-3 (>= 1.9.14), libfontconfig1 (>= 2.12.6), libgcc-s1 (>= 4.2), libudev1 (>= 183), libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libegl1, libgl1
+Filename: pool/main/t/third-eye-client/third-eye-client_0.1.16_amd64.deb
+Size: 71569400
+MD5sum: 332c4fdf64258816fd9dcf9eba70c016
+SHA1: d8fe70139db10b62d5da9445e66fe009345a58c0
+SHA256: 04e164ce04e50b73cacd5f117b4edba8612a2780d715f77353b77ddc09794904
+Section: video
+Priority: optional
+Description: Third Eye desktop client
+ Desktop companion for Third Eye devices. Connects over
+ Bluetooth or the network to show the device on a live map, display
+ its telemetry, and play and record its live video stream.
+

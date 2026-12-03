@@ -1,0 +1,20 @@
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Thu, 03 Dec 2026 11:54:04 +0000
+Description: Third Eye desktop client
+Label: Third Eye
+Origin: Third Eye
+Suite: stable
+MD5Sum:
+ 190756c285830df03c60b3422e0b07c6             2763 main/binary-amd64/Packages
+ 5de8b16b795e7bbeaf63b3edfb5fda1f              814 main/binary-amd64/Packages.gz
+SHA1:
+ e7762bb8c080972a1febc6624ffa8399231a05c1             2763 main/binary-amd64/Packages
+ 5c3faa769fd3c6d3478412bb1b1c93a2a57ecc66              814 main/binary-amd64/Packages.gz
+SHA256:
+ 05a9728eb112a761d20a90faa6abda0f76c8b720658c47c70a7d2124b12501f0             2763 main/binary-amd64/Packages
+ ebaa21a8a29b5bb94af177a754740d76288de7e95698a5861d9db3e5d71dd884              814 main/binary-amd64/Packages.gz
+SHA512:
+ 2bcc0dc71b10faaf0e7c66c82780b246b5852218e9a2dd8468e6c58b1ed32cb29ea370402553a6159cd7252d8e52e895dbdbe4b0ca35a37dc40c2b09417a11af             2763 main/binary-amd64/Packages
+ d9b705f87fae379e80e09257675dc6fd69ffe4e20e330250fc2a5d0f79a55df2e83683281b59c6aca6f76d75e7f558cd441f0545463f0ab59be6e4cdb8be5167              814 main/binary-amd64/Packages.gz
