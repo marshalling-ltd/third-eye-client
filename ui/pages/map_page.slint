@@ -1,5 +1,6 @@
 import { VerticalBox } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
+import { AoiPanel, AoiPanelData, AoiPanelMetrics } from "aoi_panel.slint";
 
 export struct MapTile {
     x: length,
@@ -18,6 +19,10 @@ export struct NearbyPin {
     label: string,
     // 0 = poi, 1 = aoi, 2 = intermagnet_analysis, 3 = fire - matches NearbyKind's order.
     kind: int,
+    // Draw the kind's icon. Always for POI/Magnetograph/fire; for an AOI only
+    // while its outline is small on screen, so it stays as visible as a fire
+    // when zoomed out without covering its own image when zoomed in.
+    show_icon: bool,
 }
 
 // An AOI boundary drawn as a translucent polygon. `commands` is an SVG path
@@ -33,6 +38,8 @@ export struct AoiShape {
     // absent the AOI is drawn as a translucent outline polygon instead.
     has_image: bool,
     image: image,
+    // Index into nearby_pins of this AOI, for open_aoi.
+    index: int,
 }
 
 // Full-bleed device map screen (OpenStreetMap tiles + ROV/GPS pin).
@@ -71,9 +78,15 @@ export component MapPage inherits Rectangle {
     // Live "what's around you" overlay: AOI/POI/Intermagnet analysis pins.
     in property <[NearbyPin]> nearby_pins;
     in property <[AoiShape]> aoi_shapes;
+    // e.g. "Nearby: 3 resource(s), 12 fire(s) ..." or why the search didn't run.
+    in property <string> nearby_status;
+    // Side panel of the AOI opened by clicking it.
+    in property <AoiPanelData> aoi_panel;
     // Index into nearby_pins whose detail card is open, or -1 for none.
     // Purely a UI concern (which pin is expanded), not synced to Rust.
     property <int> nearby_detail_index: -1;
+    // Room the AOI panel takes on the right, so controls move out of its way.
+    property <length> panel_inset: root.aoi_panel.open ? AoiPanelMetrics.width + AoiPanelMetrics.gap : 0px;
 
     callback map_flicked(length, length, length, length);
     callback map_zoom_in(length, length, length, length);
@@ -83,6 +96,13 @@ export component MapPage inherits Rectangle {
     callback map_pinch_zoom_update(float, length, length, length, length, length, length);
     callback map_pinch_zoom_end();
     callback center_map_on_pin(length, length, length, length);
+    // An AOI was clicked: its index into nearby_pins.
+    callback open_aoi(int);
+    callback aoi_close();
+    callback aoi_select_target(int);
+    callback aoi_select_snapshot(int);
+    callback aoi_step(int);
+    callback aoi_chart_clicked(float);
     // Jumps to the GPS screen, fired by tapping the GPS status badge so
     // the GPS source can be configured from where its status is shown.
     callback navigate_nmea();
@@ -113,6 +133,31 @@ export component MapPage inherits Rectangle {
                 image-fit: fill;
             }
 
+            // Wheel zoom over the whole map. Drawn before the AOIs and pins so
+            // their clicks reach them; it still gets the scroll events they
+            // don't handle.
+            wheel_zoom_area := TouchArea {
+                x: -map_fli.content-x;
+                y: -map_fli.content-y;
+                width: map_canvas.width;
+                height: map_canvas.height;
+
+                scroll-event(event) => {
+                    if (event.delta-y != 0px) {
+                        root.map_scroll_zoom(
+                            event.delta-y,
+                            map_fli.content-x,
+                            map_fli.content-y,
+                            map_canvas.width,
+                            map_canvas.height
+                        );
+                        accept
+                    } else {
+                        reject
+                    }
+                }
+            }
+
             // Live nearby-resources overlay (AOI/POI/Intermagnet analysis).
             // Positioned in the same world-pixel space as the tiles/own pin
             // above, so every pin stays visible and correctly placed at any
@@ -138,29 +183,40 @@ export component MapPage inherits Rectangle {
                     stroke: #ff6b61;
                     stroke-width: 2px;
                 }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open_aoi(shape.index); }
+                }
             }
 
             // Pins: POI teardrop (tip on the point), magnetograph diamond,
-            // fire flame; AOIs have no pin (their shape/RGB image is the marker)
-            // but keep an invisible tap target at their centre for the card.
+            // fire flame, AOI badge. A large AOI shows no badge (its shape and
+            // image are the marker) but keeps a small tap target at its centre.
             for pin[i] in root.nearby_pins : Rectangle {
-                width: pin.kind == 1 ? 14px : (pin.kind == 0 ? 26px : 28px);
-                height: pin.kind == 1 ? 14px : (pin.kind == 0 ? 26px : 28px);
+                width: !pin.show_icon ? 14px : (pin.kind == 0 ? 26px : 28px);
+                height: !pin.show_icon ? 14px : (pin.kind == 0 ? 26px : 28px);
                 x: pin.x - self.width / 2;
                 y: pin.kind == 0 ? pin.y - self.height : pin.y - self.height / 2;
                 background: transparent;
 
-                if pin.kind != 1 : Image {
+                if pin.show_icon : Image {
                     width: 100%;
                     height: 100%;
                     source: pin.kind == 0 ? @image-url("../../assets/poi_pin.png")
+                        : pin.kind == 1 ? @image-url("../../assets/aoi_pin.png")
                         : (pin.kind == 2 ? @image-url("../../assets/magnetograph_pin.png") : @image-url("../../assets/fire_pin.png"));
                     image-fit: contain;
                 }
 
                 TouchArea {
                     clicked => {
-                        root.nearby_detail_index = root.nearby_detail_index == i ? -1 : i;
+                        if pin.kind == 1 {
+                            root.nearby_detail_index = -1;
+                            root.open_aoi(i);
+                        } else {
+                            root.nearby_detail_index = root.nearby_detail_index == i ? -1 : i;
+                        }
                     }
                 }
             }
@@ -277,27 +333,6 @@ export component MapPage inherits Rectangle {
                 root.map_flicked(map_fli.content-x, map_fli.content-y, map_canvas.width, map_canvas.height);
             }
 
-            wheel_zoom_area := TouchArea {
-                x: -map_fli.content-x;
-                y: -map_fli.content-y;
-                width: map_canvas.width;
-                height: map_canvas.height;
-
-                scroll-event(event) => {
-                    if (event.delta-y != 0px) {
-                        root.map_scroll_zoom(
-                            event.delta-y,
-                            map_fli.content-x,
-                            map_fli.content-y,
-                            map_canvas.width,
-                            map_canvas.height
-                        );
-                        accept
-                    } else {
-                        reject
-                    }
-                }
-            }
         }
 
         // Pinch-to-zoom overlay: lets the user zoom with touchpad
@@ -394,7 +429,7 @@ export component MapPage inherits Rectangle {
         Rectangle {
             width: 36px;
             height: 110px;
-            x: parent.width - self.width - 16px;
+            x: parent.width - self.width - 16px - root.panel_inset;
             y: parent.height - self.height - 50px;
             border-radius: 8px;
             background: Theme.hud-panel;
@@ -463,6 +498,28 @@ export component MapPage inherits Rectangle {
             }
         }
 
+        // Nearby search status – bottom-left, above the scale bar.
+        if root.nearby_status != "" : Rectangle {
+            x: 16px;
+            y: parent.height - self.height - 58px;
+            width: min(nearby_label.preferred-width + 16px, parent.width - 32px);
+            height: nearby_label.preferred-height + 8px;
+            border-radius: 6px;
+            background: Theme.hud-panel;
+            border-width: 1px;
+            border-color: Theme.hud-border;
+
+            nearby_label := Text {
+                x: 8px;
+                width: parent.width - 16px;
+                text: root.nearby_status;
+                font-size: 11px;
+                color: Theme.hud-label;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+
         // Scale bar – bottom-left, drawn straight on the map: label above a
         // line with end ticks.
         Rectangle {
@@ -503,12 +560,25 @@ export component MapPage inherits Rectangle {
 
         // Attribution – bottom-right corner.
         Text {
-            x: parent.width - self.width - 16px;
+            x: parent.width - self.width - 16px - root.panel_inset;
             y: parent.height - self.height - 10px;
             text: "\u{00a9} OpenStreetMap contributors"
                 + (root.tile_cache_size_text != "" ? " \u{00b7} offline tiles " + root.tile_cache_size_text : "");
             font-size: 10px;
             color: Theme.hud-label;
+        }
+
+        if root.aoi_panel.open : AoiPanel {
+            x: parent.width - self.width - AoiPanelMetrics.gap;
+            y: 66px;
+            width: min(AoiPanelMetrics.width, parent.width - 2 * AoiPanelMetrics.gap);
+            height: parent.height - self.y - AoiPanelMetrics.gap;
+            data: root.aoi_panel;
+            close => { root.aoi_close(); }
+            select_target(i) => { root.aoi_select_target(i); }
+            select_snapshot(i) => { root.aoi_select_snapshot(i); }
+            step(d) => { root.aoi_step(d); }
+            chart_clicked(f) => { root.aoi_chart_clicked(f); }
         }
     }
 }

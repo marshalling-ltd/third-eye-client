@@ -213,6 +213,12 @@ impl MapTilesState {
         self.origin_y = pick(self.offset_y, self.origin_y, force);
     }
 
+    /// World-pixel origin of the local (Slint) coordinate space. Anything
+    /// placed with [`Self::world_to_view`] must be re-placed when it changes.
+    pub fn origin(&self) -> (f64, f64) {
+        (self.origin_x, self.origin_y)
+    }
+
     /// Converts absolute world pixels into the local (Slint) coordinate space.
     pub fn world_to_view(&self, x: f64, y: f64) -> (f32, f32) {
         ((x - self.origin_x) as f32, (y - self.origin_y) as f32)
@@ -222,6 +228,11 @@ impl MapTilesState {
     pub fn lat_lon_to_view_px(&self, lat: f64, lon: f64, zoom_level: u32) -> (f32, f32) {
         let (x, y) = lat_lon_to_world_px_f64(lat, lon, zoom_level);
         self.world_to_view(x, y)
+    }
+
+    /// Size of the visible map area, in pixels.
+    pub fn visible_size(&self) -> (f64, f64) {
+        (self.visible_width, self.visible_height)
     }
 
     /// Absolute viewport offset in world pixels.
@@ -537,22 +548,13 @@ pub struct ViewportAnimation {
     pub duration_ms: f64,
 }
 
-const EARTH_RADIUS_M: f64 = 6_371_008.8;
-
 /// Ground resolution (meters per screen pixel) at `lat` for a Web Mercator
 /// world that is `world_size_px` pixels wide.
 fn meters_per_pixel(lat: f64, world_size_px: f64) -> f64 {
     2.0 * PI * 6_378_137.0 * lat.to_radians().cos() / world_size_px
 }
 
-/// Great-circle distance in meters between two `(lat, lon)` points.
-pub fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    let (phi1, phi2) = (lat1.to_radians(), lat2.to_radians());
-    let dphi = phi2 - phi1;
-    let dlambda = (lon2 - lon1).to_radians();
-    let a = (dphi / 2.0).sin().powi(2) + phi1.cos() * phi2.cos() * (dlambda / 2.0).sin().powi(2);
-    2.0 * EARTH_RADIUS_M * a.sqrt().min(1.0).asin()
-}
+pub use third_eye_client::storage::nearby_cache::haversine_m;
 
 pub fn ease_out_cubic(t: f64) -> f64 {
     1.0 - (1.0 - t).powi(3)
@@ -614,6 +616,65 @@ pub fn compute_scale_bar(zoom: u32, lat: f64) -> (f32, String) {
 pub fn lat_lon_to_world_px(lat: f64, lon: f64, zoom_level: u32) -> (f32, f32) {
     let (x, y) = lat_lon_to_world_px_f64(lat, lon, zoom_level);
     (x as f32, y as f32)
+}
+
+/// Free space, in pixels, kept around the fitted points on each side so pins
+/// at the edge stay visible.
+const FIT_PADDING_PX: f64 = 48.0;
+
+/// Center and zoom that show every `(lat, lon)` in `points` within a
+/// `width_px` x `height_px` view, zoomed in no further than `max_zoom` (so a
+/// single point isn't shown at street level). `None` without points.
+pub fn fit_view(
+    points: &[(f64, f64)],
+    width_px: f64,
+    height_px: f64,
+    max_zoom: u32,
+) -> Option<(f64, f64, u32)> {
+    let mut world = points
+        .iter()
+        .map(|&(lat, lon)| lat_lon_to_world_px_f64(lat, lon, 0));
+    let first = world.next()?;
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (first.0, first.1, first.0, first.1);
+    for (x, y) in world {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let usable_w = (width_px - 2.0 * FIT_PADDING_PX).max(1.0);
+    let usable_h = (height_px - 2.0 * FIT_PADDING_PX).max(1.0);
+    // At zoom z the world is 2^z times its zoom-0 size.
+    let scale = (usable_w / (max_x - min_x).max(f64::EPSILON))
+        .min(usable_h / (max_y - min_y).max(f64::EPSILON));
+    let zoom = (scale.log2().floor().max(0.0) as u32).clamp(MIN_ZOOM, max_zoom.max(MIN_ZOOM));
+    let (lat, lon) = world_px_to_lat_lon(min_x.midpoint(max_x), min_y.midpoint(max_y), 0);
+    Some((lat, lon, zoom))
+}
+
+/// Like [`fit_view`], but for the part of the view left of a panel
+/// `right_inset_px` wide: the points are fitted into what stays visible, and
+/// the returned center is shifted so they sit in the middle of it.
+pub fn fit_view_beside(
+    points: &[(f64, f64)],
+    width_px: f64,
+    height_px: f64,
+    right_inset_px: f64,
+    max_zoom: u32,
+) -> Option<(f64, f64, u32)> {
+    let inset = right_inset_px.clamp(0.0, (width_px - 1.0).max(0.0));
+    let (lat, lon, zoom) = fit_view(points, width_px - inset, height_px, max_zoom)?;
+    let (x, y) = lat_lon_to_world_px_f64(lat, lon, zoom);
+    let (lat, lon) = world_px_to_lat_lon(x + inset / 2.0, y, zoom);
+    Some((lat, lon, zoom))
+}
+
+/// Inverse of [`lat_lon_to_world_px_f64`].
+fn world_px_to_lat_lon(x: f64, y: f64, zoom_level: u32) -> (f64, f64) {
+    let world_size = MapTilesState::world_size_px(zoom_level);
+    let lon = (x / world_size) * 360.0 - 180.0;
+    let n = PI - (2.0 * PI * y / world_size);
+    (n.sinh().atan().to_degrees(), lon)
 }
 
 fn lat_lon_to_world_px_f64(lat: f64, lon: f64, zoom_level: u32) -> (f64, f64) {
@@ -964,6 +1025,73 @@ mod tests {
         // One degree of latitude is ~111.2 km.
         let d = haversine_m(0.0, 0.0, 1.0, 0.0);
         assert!((d - 111_195.0).abs() < 200.0, "{d}");
+    }
+
+    #[test]
+    fn fit_view_single_point_uses_the_max_zoom() {
+        let (lat, lon, zoom) = fit_view(&[(42.927, 17.168)], 800.0, 600.0, 13).unwrap();
+        assert!((lat - 42.927).abs() < 1e-6 && (lon - 17.168).abs() < 1e-6);
+        assert_eq!(zoom, 13);
+    }
+
+    #[test]
+    fn fit_view_shows_every_point() {
+        // Lumbarda and Zagreb, ~400 km apart.
+        let points = [(42.927, 17.168), (45.815, 15.982)];
+        let (width, height) = (800.0, 600.0);
+        let (lat, lon, zoom) = fit_view(&points, width, height, 13).unwrap();
+        assert!(zoom < 13);
+        // Where a point lands in the view after centering at `zoom`.
+        let on_screen = |zoom: u32, plat: f64, plon: f64| {
+            let mut tiles = MapTilesState::new();
+            tiles.update_visible_size(width, height, zoom);
+            tiles.center_on_location(lat, lon, zoom);
+            let (wx, wy) = lat_lon_to_world_px_f64(plat, plon, zoom);
+            let (ox, oy) = tiles.offset();
+            (wx - ox, wy - oy)
+        };
+        let inside_padding = |(x, y): (f64, f64)| {
+            (FIT_PADDING_PX..=width - FIT_PADDING_PX).contains(&x)
+                && (FIT_PADDING_PX..=height - FIT_PADDING_PX).contains(&y)
+        };
+        assert!(
+            points
+                .iter()
+                .all(|&(p, q)| inside_padding(on_screen(zoom, p, q)))
+        );
+        // One level closer would cut a point off.
+        assert!(
+            !points
+                .iter()
+                .all(|&(p, q)| inside_padding(on_screen(zoom + 1, p, q)))
+        );
+    }
+
+    #[test]
+    fn fit_view_beside_centres_in_the_space_left_of_a_panel() {
+        let points = [(42.927, 17.168), (42.935, 17.19)];
+        let (width, height, inset) = (1200.0, 800.0, 390.0);
+        let (lat, lon, zoom) = fit_view_beside(&points, width, height, inset, 16).unwrap();
+        let mut tiles = MapTilesState::new();
+        tiles.update_visible_size(width, height, zoom);
+        tiles.center_on_location(lat, lon, zoom);
+        let (ox, _) = tiles.offset();
+        let xs: Vec<f64> = points
+            .iter()
+            .map(|&(plat, plon)| lat_lon_to_world_px_f64(plat, plon, zoom).0 - ox)
+            .collect();
+        // Both points left of the panel, and centred in that space.
+        assert!(xs.iter().all(|&x| (0.0..width - inset).contains(&x)));
+        let middle = xs[0].midpoint(xs[1]);
+        assert!(
+            (middle - (width - inset) / 2.0).abs() < 1.0,
+            "middle {middle}"
+        );
+    }
+
+    #[test]
+    fn fit_view_needs_points() {
+        assert!(fit_view(&[], 800.0, 600.0, 13).is_none());
     }
 
     #[test]

@@ -1,0 +1,325 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+export struct AoiTick {
+    // 0..1, y up.
+    y: float,
+    label: string,
+}
+
+// One target's mean value over time. Points are laid out by Rust
+// (storage::aoi_analysis::AoiOverview::chart_points): x by date, y on the
+// AOI's colour-legend scale, as an SVG path in a 1000 x 300 viewbox. Slint
+// scales a Path keeping its aspect ratio, so the plot is drawn at the same
+// 10:3 ratio (AoiPanelMetrics.chart-*), else the line would not fill it.
+export struct AoiChart {
+    title: string,
+    color: color,
+    commands: string,
+    // Selected snapshot, in 0..1 of the chart (y up).
+    has_marker: bool,
+    marker_x: float,
+    marker_y: float,
+    // y-axis labels laid out like the layer's colour bar: P1..P5 band
+    // centres for POLLUTION, the colour-bar ticks for the others.
+    ticks: [AoiTick],
+    // Lines across the plot: band edges, or the inner ticks (0..1, y up).
+    gridlines: [float],
+    // Bands (POLLUTION) rather than a continuous scale.
+    categorical: bool,
+    // Selected snapshot's value, e.g. "1.08".
+    value_label: string,
+}
+
+export struct AoiSnapshotRow {
+    label: string,
+    visibility: string,
+    active: bool,
+}
+
+export struct AoiPanelData {
+    open: bool,
+    title: string,
+    // Loading/offline/error line; empty when there is nothing to say.
+    status: string,
+    // View tabs (RGB, POLLUTION, ...) and the selected one.
+    targets: [string],
+    target_index: int,
+    // "16.12.2026 @ 10:48:48 - 100%".
+    snapshot_label: string,
+    has_prev: bool,
+    has_next: bool,
+    snapshots: [AoiSnapshotRow],
+    has_legend: bool,
+    legend: image,
+    charts: [AoiChart],
+    first_date: string,
+    last_date: string,
+}
+
+// Width the panel takes from the right edge of the map, gap included.
+export global AoiPanelMetrics {
+    out property <length> width: 380px;
+    out property <length> gap: 10px;
+    out property <length> chart-width: 300px;
+    out property <length> chart-height: 90px;
+}
+
+// Side panel for an AOI clicked on the Map: view tabs, snapshot navigation
+// and list, the layer's colour legend, and the time series per target.
+export component AoiPanel inherits Rectangle {
+    in property <AoiPanelData> data;
+    callback close();
+    callback select_target(int);
+    callback select_snapshot(int);
+    callback step(int);
+    // Fraction (0..1) along a chart's time axis that was clicked.
+    callback chart_clicked(float);
+
+    border-radius: 10px;
+    background: Theme.hud-panel-strong;
+    border-width: 1px;
+    border-color: Theme.hud-border;
+    clip: true;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.data.title;
+                font-size: 20px;
+                color: Theme.hud-text;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: close_ta.has-hover ? Theme.hover-strong : transparent;
+                Text {
+                    text: "\u{2715}";
+                    color: Theme.hud-label;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                close_ta := TouchArea {
+                    clicked => { root.close(); }
+                }
+            }
+        }
+
+        // View tabs.
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            for name[i] in root.data.targets : Text {
+                text: name;
+                font-size: 12px;
+                font-weight: i == root.data.target_index ? 700 : 400;
+                color: i == root.data.target_index ? Theme.hud-live : Theme.hud-label;
+                TouchArea {
+                    clicked => { root.select_target(i); }
+                }
+            }
+        }
+
+        // Snapshot navigation.
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "\u{2039}";
+                font-size: 20px;
+                color: root.data.has_prev ? Theme.hud-text : Theme.text-disabled;
+                vertical-alignment: center;
+                TouchArea {
+                    enabled: root.data.has_prev;
+                    clicked => { root.step(-1); }
+                }
+            }
+            Text {
+                text: root.data.snapshot_label;
+                font-size: 12px;
+                color: Theme.hud-text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: "\u{203a}";
+                font-size: 20px;
+                color: root.data.has_next ? Theme.hud-text : Theme.text-disabled;
+                vertical-alignment: center;
+                TouchArea {
+                    enabled: root.data.has_next;
+                    clicked => { root.step(1); }
+                }
+            }
+        }
+
+        if root.data.status != "" : Text {
+            text: root.data.status;
+            font-size: 11px;
+            color: Theme.hud-warn;
+            wrap: word-wrap;
+        }
+
+        if root.data.has_legend : Image {
+            height: 22px;
+            source: root.data.legend;
+            image-fit: contain;
+            horizontal-alignment: left;
+        }
+
+        // Snapshot list, newest first, with visibility.
+        HorizontalLayout {
+            Text {
+                text: "Snapshot";
+                font-size: 12px;
+                font-weight: 700;
+                color: Theme.hud-text;
+            }
+            Text {
+                text: "Visibility";
+                font-size: 12px;
+                font-weight: 700;
+                color: Theme.hud-text;
+                horizontal-alignment: right;
+            }
+        }
+        ScrollView {
+            height: 132px;
+            VerticalLayout {
+                for row[i] in root.data.snapshots : Rectangle {
+                    height: 22px;
+                    border-radius: 4px;
+                    background: row.active ? #0a84ff33 : (row_ta.has-hover ? Theme.hover : transparent);
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        Text {
+                            text: row.label;
+                            font-size: 11px;
+                            color: Theme.hud-text;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: row.visibility;
+                            font-size: 11px;
+                            color: Theme.hud-label;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                    row_ta := TouchArea {
+                        clicked => { root.select_snapshot(i); }
+                    }
+                }
+            }
+        }
+
+        // Time series per target, on the colour-legend scale; x by date.
+        ScrollView {
+            VerticalLayout {
+                spacing: 10px;
+                alignment: start;
+                for chart in root.data.charts : VerticalLayout {
+                    spacing: 2px;
+                    alignment: start;
+                    HorizontalLayout {
+                        Text {
+                            text: chart.title;
+                            font-size: 11px;
+                            font-weight: 700;
+                            color: Theme.hud-text;
+                        }
+                        Text {
+                            text: chart.value_label;
+                            font-size: 11px;
+                            color: chart.color;
+                            horizontal-alignment: right;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        height: AoiPanelMetrics.chart-height;
+                        Rectangle {
+                            width: 22px;
+                            for tick in chart.ticks : Text {
+                                x: 0px;
+                                width: parent.width;
+                                y: (1 - tick.y) * parent.height - self.height / 2;
+                                text: tick.label;
+                                font-size: 9px;
+                                color: Theme.hud-label;
+                                horizontal-alignment: right;
+                            }
+                        }
+                        plot := Rectangle {
+                            width: AoiPanelMetrics.chart-width;
+                            height: AoiPanelMetrics.chart-height;
+                            border-width: 1px;
+                            border-color: Theme.hud-border;
+                            // POLLUTION: shade every other class band.
+                            if chart.categorical : Rectangle {
+                                for tick[i] in chart.ticks : Rectangle {
+                                    y: (1 - (i + 1) / chart.ticks.length) * parent.height;
+                                    height: parent.height / chart.ticks.length;
+                                    background: Math.mod(i, 2) == 1 ? Theme.surface : transparent;
+                                }
+                            }
+                            for line in chart.gridlines : Rectangle {
+                                y: (1 - line) * parent.height;
+                                height: 1px;
+                                background: Theme.border-subtle;
+                            }
+                            Path {
+                                width: 100%;
+                                height: 100%;
+                                viewbox-width: 1000;
+                                viewbox-height: 250;
+                                commands: chart.commands;
+                                stroke: chart.color;
+                                stroke-width: 1.5px;
+                                fill: transparent;
+                            }
+                            if chart.has_marker : Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                x: chart.marker_x * parent.width - self.width / 2;
+                                y: (1 - chart.marker_y) * parent.height - self.height / 2;
+                                border-radius: 4px;
+                                background: Theme.hud-text;
+                            }
+                            TouchArea {
+                                clicked => {
+                                    root.chart_clicked(self.mouse-x / self.width);
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 26px;
+                    width: 26px + AoiPanelMetrics.chart-width;
+                    Text {
+                        text: root.data.first_date;
+                        font-size: 10px;
+                        color: Theme.hud-label;
+                    }
+                    Text {
+                        text: root.data.last_date;
+                        font-size: 10px;
+                        color: Theme.hud-label;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+        }
+    }
+}

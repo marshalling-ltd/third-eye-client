@@ -79,3 +79,5 @@ requirements:
 	@cargo install cargo-machete
 	@cargo install cargo-nextest --locked
 	@cargo install typos-cli
+	@# openapi-generator-cli (for make open-api) needs Node.js/npm and a Java runtime on PATH.
+	@npm install -g @openapitools/openapi-generator-cli

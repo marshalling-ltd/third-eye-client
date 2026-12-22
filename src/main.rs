@@ -18,6 +18,7 @@
     clippy::unreadable_literal
 )]
 
+mod aoi_panel;
 mod map;
 
 use std::cell::RefCell;
@@ -75,8 +76,10 @@ use third_eye_client::storage::media::{
     CaptureMetadata as StoredCaptureMetadata, LocalMediaRecord, MediaStore, build_capture_text,
     build_details_text, build_info_subtitle, download_to_local, origin_label, state_label,
 };
+use third_eye_client::storage::nearby_cache::{CachedNearby, expire_fires, merge_nearby};
 use third_eye_client::storage::search::{
-    FIRE_LOOKBACK_HOURS, MAX_SEARCH_RADIUS_M, MIN_SEARCH_RADIUS_M, NearbyKind, NearbyResource,
+    FIRE_LOOKBACK_HOURS, MAX_FIRES_PER_SEARCH, MAX_SEARCH_RADIUS_M, MIN_SEARCH_RADIUS_M,
+    NearbyKind, NearbyResource,
 };
 use third_eye_client::update_check::{
     GithubReleaseAsset, normalize_release_tag, parse_version_triplet,
@@ -581,8 +584,17 @@ struct UpdateCheckResult {
 /// (AOI/POI/Intermagnet analysis pins pulled live from `/api/v1/search`).
 /// Session-only: never persisted to `AppStore`/SQLite, so it naturally
 /// resets whenever the app restarts.
+/// `(items_version, zoom, view origin)`: what the map's pins depend on.
+type PinsKey = (u64, u32, (f64, f64));
+
 struct NearbyResourcesState {
+    /// Bump `items_version` on every change, so the map rebuilds its pins.
     items: Vec<NearbyResource>,
+    items_version: u64,
+    /// `(items_version, zoom, view origin)` the map's pins were last built
+    /// for: rebuilding thousands of fire pins on every tile load or pan is
+    /// what made the map slow, see `apply_map_runtime_to_ui`.
+    pins_built_for: std::cell::Cell<Option<PinsKey>>,
     /// True while a background fetch is in flight (avoids piling up
     /// overlapping requests if the server is slow to respond).
     fetch_in_progress: bool,
@@ -604,18 +616,40 @@ struct NearbyResourcesState {
     aoi_images: std::collections::HashMap<String, (String, slint::Image)>,
     /// Human-readable status shown in a small Map badge, so it's
     /// visible from the running app (not just stderr) whether/why the
-    /// `/api/v1/search` call did or didn't fire (e.g. not signed in yet, no
-    /// location fix yet, in flight, last result, or last error).
+    /// `/api/v1/search` call did or didn't fire (e.g. not signed in yet, in
+    /// flight, last result, or last error).
     status_text: String,
+    /// One-time "show my resources" positioning, see `maybe_start_home_view`.
+    home_view: HomeView,
+    /// When the shown items were fetched, while they come from the offline
+    /// cache (`start_nearby_cache_load`); `None` once a search succeeded.
+    saved_at_ms: Option<i64>,
+    /// Next time `expire_old_fires` checks for fires no longer active.
+    next_fire_expiry_ms: i64,
     event_tx: mpsc::Sender<NearbyEvent>,
     event_rx: mpsc::Receiver<NearbyEvent>,
 }
+
+/// Progress of pointing the map at the user's own resources when it opens
+/// without a GPS fix. Runs once per app run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum HomeView {
+    NotStarted,
+    InFlight,
+    Done,
+}
+
+/// Closest zoom used when fitting the map to the user's resources, so a
+/// single POI is shown with its surroundings rather than at street level.
+const HOME_VIEW_MAX_ZOOM: u32 = 12;
 
 impl NearbyResourcesState {
     fn new() -> Self {
         let (event_tx, event_rx) = mpsc::channel();
         Self {
             items: Vec::new(),
+            items_version: 0,
+            pins_built_for: std::cell::Cell::new(None),
             fetch_in_progress: false,
             next_fetch_at_ms: 0,
             covered: None,
@@ -623,6 +657,9 @@ impl NearbyResourcesState {
             aoi_images: std::collections::HashMap::new(),
             settling_view: None,
             status_text: "Nearby: sign in to see AOI/POI/Magnetograph/fire resources.".to_string(),
+            home_view: HomeView::NotStarted,
+            saved_at_ms: None,
+            next_fire_expiry_ms: 0,
             event_tx,
             event_rx,
         }
@@ -630,6 +667,18 @@ impl NearbyResourcesState {
 }
 
 enum NearbyEvent {
+    /// The offline cache, loaded once at startup.
+    Cached {
+        cached: CachedNearby,
+        aoi_frames: std::collections::HashMap<String, RgbaFrame>,
+    },
+    /// Every resource of the user (no location), for `maybe_start_home_view`.
+    Home {
+        result: Result<Vec<NearbyResource>, ApiError>,
+        /// Map offset and zoom when the lookup started: the result is only
+        /// applied if the user hasn't moved the map since.
+        view_at_start: ((f64, f64), u32),
+    },
     Fetched {
         /// The circle `(lat, lon, radius_m)` this fetch searched.
         area: (f64, f64, f64),
@@ -642,6 +691,9 @@ enum NearbyEvent {
         aoi_frames: std::collections::HashMap<String, RgbaFrame>,
         /// `Some` when the (best-effort) fire lookup failed.
         fire_error: Option<String>,
+        /// Fires the platform has in `area`; more than were fetched when the
+        /// search hit `MAX_FIRES_PER_SEARCH`.
+        fires_total: usize,
     },
 }
 
@@ -765,6 +817,8 @@ struct ThirdEyeState {
     /// Live "what's around you" overlay for Map (AOI/POI/Intermagnet
     /// analysis pins pulled from `/api/v1/search`). Session-only.
     nearby: NearbyResourcesState,
+    /// The AOI opened on the Map (side panel), if any.
+    aoi: Option<aoi_panel::OpenAoi>,
     /// Background refresh-cookie keepalive, so an idle-but-signed-in app keeps
     /// a usable session indefinitely.
     session_keepalive: SessionKeepaliveState,
@@ -904,6 +958,7 @@ impl ThirdEyeState {
             link_watcher: LinkWatcher::default(),
             update: UpdateUiState::new(),
             nearby: NearbyResourcesState::new(),
+            aoi: None,
             session_keepalive: SessionKeepaliveState::new(),
             #[cfg(not(target_os = "macos"))]
             startup_location_rx: None,
@@ -1255,7 +1310,7 @@ fn devices_row_model(state: &ThirdEyeState) -> ModelRc<DeviceRow> {
             type_text: device.device_type.clone().into(),
             created_at_text: device.created_at.clone().into(),
             selected: selected_id == Some(device.id.as_str()),
-            local_only: device.pending_sync,
+            local_only: device.pending_sync || device.pending_update,
         })
         .collect();
     ModelRc::new(VecModel::from(rows))
@@ -1268,6 +1323,7 @@ fn aoi_shape(
     tiles: &MapTilesState,
     zoom: u32,
     image: Option<slint::Image>,
+    index: usize,
 ) -> AoiShape {
     let points: Vec<(f32, f32)> = outline
         .iter()
@@ -1296,6 +1352,7 @@ fn aoi_shape(
         commands: commands.into(),
         has_image: image.is_some(),
         image: image.unwrap_or_default(),
+        index: i32::try_from(index).unwrap_or(-1),
     }
 }
 
@@ -1452,7 +1509,7 @@ fn refresh_devices_blocking(state: &mut ThirdEyeState, store: &AppStore) {
             if synced > 0 {
                 let _ = write!(
                     state.devices.status_text,
-                    " Synced {synced} local device(s) to the server."
+                    " Synced {synced} local change(s) to the server."
                 );
             }
             if let Some(error) = sync_error {
@@ -1496,10 +1553,141 @@ fn refresh_devices_blocking(state: &mut ThirdEyeState, store: &AppStore) {
     }
 }
 
-/// Kicks off a background fetch of nearby AOI/POI/Intermagnet-analysis
-/// resources (for the Map screen's "what's around you" overlay) if
-/// none is already in flight, the user is signed in, and a current location
-/// is known. A no-op otherwise (e.g. signed out, or no GPS fix yet). Called
+/// Loads the offline copy of the Map's resources (and decodes cached AOI
+/// images) in the background, so the map is populated before the first search
+/// answers, or without a connection at all.
+fn start_nearby_cache_load(state: &ThirdEyeState, store: &AppStore) {
+    let cache = store.nearby_cache().clone();
+    let tx = state.nearby.event_tx.clone();
+    thread::spawn(move || {
+        let mut cached = match cache.load(current_unix_ms()) {
+            Ok(cached) => cached,
+            Err(err) => {
+                eprintln!("failed to load the nearby cache: {err:#}");
+                return;
+            }
+        };
+        let aoi_frames = decode_aoi_images(&mut cached.items, &std::collections::HashMap::new());
+        let _ = tx.send(NearbyEvent::Cached { cached, aoi_frames });
+    });
+}
+
+/// Decodes the RGB image of every AOI in `items` whose analysis isn't already
+/// decoded (`known`: AOI id -> analysis id), dropping the encoded bytes.
+fn decode_aoi_images(
+    items: &mut [NearbyResource],
+    known: &std::collections::HashMap<String, String>,
+) -> std::collections::HashMap<String, RgbaFrame> {
+    let mut frames = std::collections::HashMap::new();
+    for item in items.iter_mut().filter(|item| item.kind == NearbyKind::Aoi) {
+        let Some(rgb) = item.rgb_image.as_mut() else {
+            continue;
+        };
+        let bytes = std::mem::take(&mut rgb.bytes);
+        if known.get(&item.id) == Some(&rgb.analysis_id) || bytes.is_empty() {
+            continue;
+        }
+        if let Some(frame) = decode_aoi_image(&bytes) {
+            frames.insert(item.id.clone(), frame);
+        }
+    }
+    frames
+}
+
+/// "Nearby" status while the map shows cached results.
+fn saved_results_status(prefix: &str, count: usize, saved_at_ms: i64) -> String {
+    format!(
+        "{prefix}showing {count} saved resource(s) from {}.",
+        format_relative_age(current_unix_ms(), saved_at_ms)
+    )
+}
+
+/// When the Map opens without a GPS fix, asks the server once for all of the
+/// user's AOIs/POIs/Magnetograph analyses so the map can be fitted to them
+/// (see `apply_home_view`). A GPS fix wins: with one, the map stays centred
+/// on it and this never runs.
+fn maybe_start_home_view(state: &mut ThirdEyeState, store: &AppStore) {
+    if state.nearby.home_view != HomeView::NotStarted {
+        return;
+    }
+    if state.map.lat.is_some() && state.map.lon.is_some() {
+        state.nearby.home_view = HomeView::Done;
+        return;
+    }
+    // In-memory mirror, not `has_session` (this runs every timer tick).
+    if !state.auth.is_signed_in {
+        return;
+    }
+    state.nearby.home_view = HomeView::InFlight;
+    let view_at_start = (state.map_tiles.offset(), state.map.zoom);
+    let server_base = state.config.server_base_url.trim().to_owned();
+    let search_client = store.search().clone();
+    let tx = state.nearby.event_tx.clone();
+    thread::spawn(move || {
+        let result = search_client.my_resources(&server_base);
+        let _ = tx.send(NearbyEvent::Home {
+            result,
+            view_at_start,
+        });
+    });
+}
+
+/// Fits the map to the user's resources from `maybe_start_home_view`, unless
+/// a GPS fix arrived or the user moved the map in the meantime. Returns
+/// whether the map moved.
+fn apply_home_view(
+    state: &mut ThirdEyeState,
+    result: Result<Vec<NearbyResource>, ApiError>,
+    view_at_start: ((f64, f64), u32),
+) -> bool {
+    state.nearby.home_view = HomeView::Done;
+    let items = match result {
+        Ok(items) => items,
+        Err(err) => {
+            // Offline: fit to the cached resources instead, if any.
+            eprintln!("failed to look up the user's resources: {err}");
+            state
+                .nearby
+                .items
+                .iter()
+                .filter(|item| item.kind != NearbyKind::Fire)
+                .cloned()
+                .collect()
+        }
+    };
+    let has_fix = state.map.lat.is_some() && state.map.lon.is_some();
+    if has_fix || (state.map_tiles.offset(), state.map.zoom) != view_at_start {
+        return false;
+    }
+    let points: Vec<(f64, f64)> = items
+        .iter()
+        .flat_map(|item| {
+            if item.outline.is_empty() {
+                vec![(item.lat, item.lon)]
+            } else {
+                item.outline.clone()
+            }
+        })
+        .collect();
+    let (width, height) = state.map_tiles.visible_size();
+    let Some((lat, lon, zoom)) = map::fit_view(&points, width, height, HOME_VIEW_MAX_ZOOM) else {
+        return false;
+    };
+    state.map.zoom = zoom;
+    state.map_tiles.center_on_location(lat, lon, zoom);
+    state.request_visible_map_tiles();
+    state.map.status = format!(
+        "No location yet: showing your {} resource(s). Use Detect location to find your position.",
+        items.len()
+    );
+    true
+}
+
+/// Kicks off a background fetch of AOI/POI/Intermagnet-analysis resources and
+/// fires in the area the map is showing (for the Map screen's "what's around
+/// you" overlay) if none is already in flight and the user is signed in. A
+/// no-op otherwise. No location fix is needed: the view itself is searched,
+/// wherever the user has panned. Called
 /// once when entering Map and then polled every timer tick
 /// thereafter, so it naturally re-fires every `NEARBY_REFRESH_INTERVAL_MS`
 /// while the screen stays open (see `poll_nearby_events`).
@@ -1507,11 +1695,7 @@ fn maybe_start_nearby_fetch(state: &mut ThirdEyeState, store: &AppStore) {
     if state.nearby.fetch_in_progress {
         return;
     }
-    if state.map.lat.is_none() || state.map.lon.is_none() {
-        state.nearby.status_text =
-            "Nearby: waiting for a location fix before searching.".to_string();
-        return;
-    }
+    // No location fix needed: the search covers whatever area the map shows.
     // Deliberately the in-memory mirror rather than `store.api().has_session()`:
     // this runs on every 16 ms timer tick, and `has_session` queries SQLite.
     if !state.auth.is_signed_in {
@@ -1575,39 +1759,39 @@ fn maybe_start_nearby_fetch(state: &mut ThirdEyeState, store: &AppStore) {
         .iter()
         .map(|(id, (analysis_id, _))| (id.clone(), analysis_id.clone()))
         .collect();
+    let cache = store.nearby_cache().clone();
     thread::spawn(move || {
         let mut result = search_client.nearby(&server_base, lat, lon, radius_m);
-        let mut aoi_frames = std::collections::HashMap::new();
-        if let Ok(items) = &mut result {
-            for item in items.iter_mut().filter(|item| item.kind == NearbyKind::Aoi) {
-                let Some(rgb) = item.rgb_image.as_mut() else {
-                    continue;
-                };
-                let bytes = std::mem::take(&mut rgb.bytes);
-                if known_images.get(&item.id) == Some(&rgb.analysis_id) || bytes.is_empty() {
-                    continue;
-                }
-                if let Some(frame) = decode_aoi_image(&bytes) {
-                    aoi_frames.insert(item.id.clone(), frame);
-                }
-            }
-        }
         // Fires are best-effort: a FIRMS failure must not hide AOIs/POIs.
         let mut fire_error = None;
+        let mut fires_total = 0;
         if let Ok(items) = &mut result {
             match search_client.fires(&server_base, lat, lon, radius_m) {
-                Ok(fires) => items.extend(fires),
+                Ok(found) => {
+                    fires_total = found.total;
+                    items.extend(found.fires);
+                }
                 Err(err) => {
                     eprintln!("failed to fetch nearby fires: {err}");
                     fire_error = Some(err.to_string());
                 }
             }
         }
+        let mut aoi_frames = std::collections::HashMap::new();
+        if let Ok(items) = &mut result {
+            // Saved before decoding, which drops the encoded image bytes.
+            let saved = cache.save_area(area, items, fire_error.is_none(), current_unix_ms());
+            if let Err(err) = saved {
+                eprintln!("failed to save the nearby cache: {err:#}");
+            }
+            aoi_frames = decode_aoi_images(items, &known_images);
+        }
         let _ = tx.send(NearbyEvent::Fetched {
             area,
             result,
             aoi_frames,
             fire_error,
+            fires_total,
         });
     });
 }
@@ -1664,67 +1848,68 @@ fn circle_contains(outer: (f64, f64, f64), inner: (f64, f64, f64)) -> bool {
     haversine_m(outer.0, outer.1, inner.0, inner.1) + inner.2 <= outer.2
 }
 
-/// True if `item` lies inside `area`. An AOI counts as inside when its centre
-/// or any outline vertex does: the platform returns AOIs that reach into the
-/// circle even when their centre is outside it.
-fn item_in_area(item: &NearbyResource, area: (f64, f64, f64)) -> bool {
-    let inside = |lat: f64, lon: f64| haversine_m(area.0, area.1, lat, lon) <= area.2;
-    inside(item.lat, item.lon) || item.outline.iter().any(|&(lat, lon)| inside(lat, lon))
-}
-
-/// Merges a fetch result for `area` into `items`. What the platform did not
-/// return this time is treated as gone (deleted AOI/POI, a fire that is no
-/// longer reported): everything previously known inside the area, or sharing
-/// an id with a fresh item, is replaced by the fresh results. Items fetched for
-/// other areas are kept.
-///
-/// `fires_refreshed` is false when the fire lookup failed; existing fires are
-/// then left alone, because their absence says nothing.
-fn merge_nearby(
-    items: &mut Vec<NearbyResource>,
-    area: (f64, f64, f64),
-    fresh: Vec<NearbyResource>,
-    fires_refreshed: bool,
-) {
-    let fresh_ids: std::collections::HashSet<(u8, &str)> = fresh
-        .iter()
-        .map(|item| (item.kind as u8, item.id.as_str()))
-        .collect();
-    items.retain(|item| {
-        if item.kind == NearbyKind::Fire && !fires_refreshed {
-            return true;
-        }
-        !item_in_area(item, area) && !fresh_ids.contains(&(item.kind as u8, item.id.as_str()))
-    });
-    items.extend(fresh);
-}
-
 /// Polls background nearby-resources fetch results and updates `state.nearby`
 /// accordingly. Returns `true` if the UI needs a refresh.
 fn poll_nearby_events(state: &mut ThirdEyeState) -> bool {
     let mut changed = false;
     while let Ok(event) = state.nearby.event_rx.try_recv() {
-        let (area, result, aoi_frames, fire_error) = match event {
+        let (area, result, aoi_frames, fire_error, fires_total) = match event {
+            NearbyEvent::Cached { cached, aoi_frames } => {
+                // A search that already answered is newer than the cache.
+                if state.nearby.covered.is_none() && !cached.items.is_empty() {
+                    state.nearby.items = cached.items;
+                    state.nearby.items_version += 1;
+                    sync_aoi_images(&mut state.nearby, aoi_frames);
+                    state.nearby.saved_at_ms = cached.saved_at_ms;
+                    if let Some(saved_at_ms) = cached.saved_at_ms {
+                        state.nearby.status_text =
+                            saved_results_status("Nearby: ", state.nearby.items.len(), saved_at_ms);
+                    }
+                    changed = true;
+                }
+                continue;
+            }
+            NearbyEvent::Home {
+                result,
+                view_at_start,
+            } => {
+                changed |= apply_home_view(state, result, view_at_start);
+                continue;
+            }
             NearbyEvent::Fetched {
                 area,
                 result,
                 aoi_frames,
                 fire_error,
-            } => (area, result, aoi_frames, fire_error),
+                fires_total,
+            } => (area, result, aoi_frames, fire_error, fires_total),
         };
         state.nearby.fetch_in_progress = false;
+        if !state.auth.is_signed_in {
+            continue; // Started before a sign-out: not this user's to show.
+        }
         changed = true;
         match result {
             Ok(fresh) => {
                 merge_nearby(&mut state.nearby.items, area, fresh, fire_error.is_none());
+                state.nearby.items_version += 1;
                 sync_aoi_images(&mut state.nearby, aoi_frames);
                 state.nearby.covered = Some(area);
+                state.nearby.saved_at_ms = None;
                 let items = &state.nearby.items;
                 let fires = items.iter().filter(|i| i.kind == NearbyKind::Fire).count();
                 state.nearby.status_text = match fire_error {
                     Some(err) => format!(
                         "Nearby: {} resource(s); fire lookup failed ({err}).",
                         items.len()
+                    ),
+                    None if fires_total > MAX_FIRES_PER_SEARCH => format!(
+                        "Nearby: {} resource(s), {fires} fire(s); this view has {fires_total} \
+                         fires, showing the newest {MAX_FIRES_PER_SEARCH} - zoom in for all \
+                         (fires: last {} h, searched {} km).",
+                        items.len(),
+                        FIRE_LOOKBACK_HOURS,
+                        (area.2 / 1000.0).round() as u32
                     ),
                     None => format!(
                         "Nearby: {} resource(s), {fires} fire(s) (fires: last {} h, searched {} km).",
@@ -1741,6 +1926,12 @@ fn poll_nearby_events(state: &mut ThirdEyeState) -> bool {
                     current_unix_ms().saturating_add(NEARBY_REFRESH_INTERVAL_MS);
                 state.nearby.status_text = if note_api_error(state, &err) {
                     "Nearby: session expired, sign in again.".to_string()
+                } else if let Some(saved_at_ms) = state.nearby.saved_at_ms {
+                    saved_results_status(
+                        "Nearby: server unreachable, ",
+                        state.nearby.items.len(),
+                        saved_at_ms,
+                    )
                 } else {
                     format!("Nearby: search failed ({err}).")
                 };
@@ -2210,8 +2401,255 @@ fn load_camera_timeouts(store: &AppStore) -> CameraTimeouts {
     )
 }
 
+/// Width the AOI panel covers on the right of the map, gap included
+/// (`AoiPanelMetrics.width + gap` in `aoi_panel.slint`).
+const AOI_PANEL_INSET_PX: f64 = 390.0;
+
+/// Closest zoom when fitting the map to a clicked AOI.
+const AOI_FOCUS_MAX_ZOOM: u32 = 16;
+
+/// Fits the map to `points` (a clicked AOI) in the part the AOI panel
+/// leaves visible. A pan at the same zoom glides there, like centring on
+/// the own position; a zoom change jumps.
+fn focus_map_beside_panel(state: &mut ThirdEyeState, points: &[(f64, f64)]) {
+    let (width, height) = state.map_tiles.visible_size();
+    let Some((lat, lon, zoom)) = map::fit_view_beside(
+        points,
+        width,
+        height,
+        AOI_PANEL_INSET_PX,
+        AOI_FOCUS_MAX_ZOOM,
+    ) else {
+        return;
+    };
+    state.map_tiles.fallback_zoom = None;
+    let old_offset = state.map_tiles.offset();
+    let same_zoom = zoom == state.map.zoom;
+    state.map.zoom = zoom;
+    state.map_tiles.center_on_location(lat, lon, zoom);
+    state.request_visible_map_tiles();
+    state.viewport_anim = None;
+    if same_zoom {
+        let (old_vp_x, old_vp_y) = state.map_tiles.viewport_for_offset(old_offset);
+        let (target_vp_x, target_vp_y, _, _) = state.map_tiles.viewport_for_slint(zoom);
+        if (old_vp_x - target_vp_x).abs() > 1.0 || (old_vp_y - target_vp_y).abs() > 1.0 {
+            state.viewport_anim = Some(ViewportAnimation {
+                start_vp_x: old_vp_x,
+                start_vp_y: old_vp_y,
+                target_vp_x,
+                target_vp_y,
+                elapsed_ms: 0.0,
+                duration_ms: 300.0,
+            });
+        }
+    }
+    // Moving the viewport from code must not read back as a user flick.
+    state.suppress_next_map_flick = true;
+}
+
+/// Wires the Map's AOI panel: opening an AOI by clicking it, and the panel's
+/// tabs, snapshot list/arrows and chart clicks.
+fn register_aoi_panel_callbacks(
+    ui: &AppWindow,
+    state: &Rc<RefCell<ThirdEyeState>>,
+    store: &Rc<AppStore>,
+) {
+    // Runs `change` on the open AOI, then refreshes the panel and the map
+    // overlay.
+    fn with_aoi(
+        ui: &slint::Weak<AppWindow>,
+        state: &Rc<RefCell<ThirdEyeState>>,
+        change: impl FnOnce(&mut aoi_panel::OpenAoi),
+    ) {
+        let Some(ui) = ui.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return;
+        };
+        if let Some(aoi) = state.aoi.as_mut() {
+            change(aoi);
+        }
+        apply_aoi_panel_to_ui(&ui, &state);
+        apply_map_runtime_to_ui(&ui, &state);
+    }
+
+    let (ui_weak, state_rc, store_rc) = (ui.as_weak(), Rc::clone(state), Rc::clone(store));
+    ui.on_open_aoi(move |index| {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = state_rc.try_borrow_mut() else {
+            return;
+        };
+        let Some(item) = usize::try_from(index)
+            .ok()
+            .and_then(|i| state.nearby.items.get(i))
+            .filter(|item| item.kind == NearbyKind::Aoi)
+        else {
+            return;
+        };
+        let (id, name) = (item.id.clone(), item.name.clone());
+        let points = if item.outline.is_empty() {
+            vec![(item.lat, item.lon)]
+        } else {
+            item.outline.clone()
+        };
+        focus_map_beside_panel(&mut state, &points);
+        if state.aoi.as_ref().is_none_or(|aoi| aoi.aoi_id != id) {
+            state.aoi = Some(aoi_panel::OpenAoi::open(
+                &id,
+                &name,
+                state.config.server_base_url.trim().to_owned(),
+                store_rc.aoi_analysis().clone(),
+                store_rc.aoi_cache().clone(),
+            ));
+        }
+        apply_aoi_panel_to_ui(&ui, &state);
+        apply_map_runtime_to_ui(&ui, &state);
+    });
+
+    let (ui_weak, state_rc) = (ui.as_weak(), Rc::clone(state));
+    ui.on_aoi_close(move || {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = state_rc.try_borrow_mut() else {
+            return;
+        };
+        // Dropping it ends the worker.
+        state.aoi = None;
+        apply_aoi_panel_to_ui(&ui, &state);
+        apply_map_runtime_to_ui(&ui, &state);
+    });
+
+    let (ui_weak, state_rc) = (ui.as_weak(), Rc::clone(state));
+    ui.on_aoi_select_target(move |index| {
+        with_aoi(&ui_weak, &state_rc, |aoi| {
+            if let Ok(index) = usize::try_from(index) {
+                aoi.select_target(index);
+            }
+        });
+    });
+
+    let (ui_weak, state_rc) = (ui.as_weak(), Rc::clone(state));
+    ui.on_aoi_select_snapshot(move |row| {
+        with_aoi(&ui_weak, &state_rc, |aoi| {
+            if let Ok(row) = usize::try_from(row) {
+                aoi.select_row(row);
+            }
+        });
+    });
+
+    let (ui_weak, state_rc) = (ui.as_weak(), Rc::clone(state));
+    ui.on_aoi_step(move |direction| {
+        with_aoi(&ui_weak, &state_rc, |aoi| aoi.step(direction));
+    });
+
+    let (ui_weak, state_rc) = (ui.as_weak(), Rc::clone(state));
+    ui.on_aoi_chart_clicked(move |fraction| {
+        with_aoi(&ui_weak, &state_rc, |aoi| aoi.select_at(fraction));
+    });
+}
+
+/// Pushes the AOI panel (closed when no AOI is open) to the UI.
+fn apply_aoi_panel_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
+    ui.set_aoi_panel(
+        state
+            .aoi
+            .as_ref()
+            .map_or_else(AoiPanelData::default, aoi_panel::OpenAoi::panel_data),
+    );
+}
+
+/// How often the map drops fires that are no longer active.
+const FIRE_EXPIRY_INTERVAL_MS: i64 = 60_000;
+
+/// Once a minute, drops fires detected more than `FIRE_LOOKBACK_HOURS` ago
+/// from the map, including ones outside the area being searched and while
+/// offline (the cache drops them too, see `NearbyCacheStore`). Returns
+/// whether any were dropped.
+fn expire_old_fires(state: &mut ThirdEyeState) -> bool {
+    let now_ms = current_unix_ms();
+    if now_ms < state.nearby.next_fire_expiry_ms {
+        return false;
+    }
+    state.nearby.next_fire_expiry_ms = now_ms.saturating_add(FIRE_EXPIRY_INTERVAL_MS);
+    let expired = expire_fires(&mut state.nearby.items, now_ms);
+    if expired {
+        state.nearby.items_version += 1;
+    }
+    expired
+}
+
+/// Applies the open AOI's worker events. Returns whether anything changed.
+fn poll_aoi_events(state: &mut ThirdEyeState) -> bool {
+    let Some(aoi) = state.aoi.as_mut() else {
+        return false;
+    };
+    let (changed, error) = aoi.poll();
+    if let Some(error) = error {
+        note_api_error(state, &error);
+    }
+    changed
+}
+
+/// Largest on-screen size, in pixels, at which an AOI still gets its badge;
+/// bigger, its outline and image are marker enough.
+const AOI_BADGE_MAX_SHAPE_PX: f32 = 64.0;
+
+/// Whether an AOI with `outline` is drawn small enough at `zoom` to need its
+/// badge to stay as visible as the fire and Magnetograph icons.
+fn aoi_badge_needed(outline: &[(f64, f64)], tiles: &MapTilesState, zoom: u32) -> bool {
+    let points: Vec<(f32, f32)> = outline
+        .iter()
+        .map(|&(lat, lon)| tiles.lat_lon_to_view_px(lat, lon, zoom))
+        .collect();
+    let span = |coord: fn(&(f32, f32)) -> f32| {
+        let (lo, hi) = points
+            .iter()
+            .map(coord)
+            .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        hi - lo
+    };
+    points.is_empty() || span(|p| p.0).max(span(|p| p.1)) < AOI_BADGE_MAX_SHAPE_PX
+}
+
+/// Rebuilds the map's pins from `nearby.items`. Slint recreates every pin
+/// when the model is replaced, so this only runs when the pins actually
+/// moved (see `pins_built_for`).
+fn set_nearby_pins(ui: &AppWindow, state: &ThirdEyeState) {
+    let nearby_pin_model = VecModel::from(
+        state
+            .nearby
+            .items
+            .iter()
+            .map(|item| {
+                let (x, y) = state
+                    .map_tiles
+                    .lat_lon_to_view_px(item.lat, item.lon, state.map.zoom);
+                NearbyPin {
+                    x,
+                    y,
+                    label: item.name.clone().into(),
+                    kind: match item.kind {
+                        NearbyKind::Poi => 0,
+                        NearbyKind::Aoi => 1,
+                        NearbyKind::IntermagnetAnalysis => 2,
+                        NearbyKind::Fire => 3,
+                    },
+                    show_icon: item.kind != NearbyKind::Aoi
+                        || aoi_badge_needed(&item.outline, &state.map_tiles, state.map.zoom),
+                }
+            })
+            .collect::<Vec<_>>(),
+    );
+    ui.set_nearby_pins(ModelRc::new(nearby_pin_model));
+}
+
 fn apply_map_runtime_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
     ui.set_map_status(state.map.status.clone().into());
+    ui.set_nearby_status(state.nearby.status_text.clone().into());
     ui.set_zoom_text(state.map.zoom.to_string().into());
     let lat_lon = match (state.map.lat, state.map.lon) {
         (Some(lat), Some(lon)) => format!("{lat:.6}, {lon:.6}"),
@@ -2263,42 +2701,43 @@ fn apply_map_runtime_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
             .collect::<Vec<_>>(),
     );
     ui.set_map_tiles(ModelRc::new(tile_model));
-    let nearby_pin_model = VecModel::from(
-        state
-            .nearby
-            .items
-            .iter()
-            .map(|item| {
-                let (x, y) = state
-                    .map_tiles
-                    .lat_lon_to_view_px(item.lat, item.lon, state.map.zoom);
-                NearbyPin {
-                    x,
-                    y,
-                    label: item.name.clone().into(),
-                    kind: match item.kind {
-                        NearbyKind::Poi => 0,
-                        NearbyKind::Aoi => 1,
-                        NearbyKind::IntermagnetAnalysis => 2,
-                        NearbyKind::Fire => 3,
-                    },
-                }
-            })
-            .collect::<Vec<_>>(),
+    // Pins sit in the map's local coordinates, so they only move when the
+    // items, the zoom or the view origin change; not on a pan or tile load.
+    let pins_key = (
+        state.nearby.items_version,
+        state.map.zoom,
+        state.map_tiles.origin(),
     );
-    ui.set_nearby_pins(ModelRc::new(nearby_pin_model));
+    if state.nearby.pins_built_for.replace(Some(pins_key)) != Some(pins_key) {
+        set_nearby_pins(ui, state);
+    }
     let aoi_shapes: Vec<AoiShape> = state
         .nearby
         .items
         .iter()
-        .filter(|item| item.kind == NearbyKind::Aoi && item.outline.len() >= 3)
-        .map(|item| {
-            let image = state
-                .nearby
-                .aoi_images
-                .get(&item.id)
-                .map(|(_, image)| image.clone());
-            aoi_shape(&item.outline, &state.map_tiles, state.map.zoom, image)
+        .enumerate()
+        .filter(|(_, item)| item.kind == NearbyKind::Aoi && item.outline.len() >= 3)
+        .map(|(index, item)| {
+            // The opened AOI shows the layer chosen in its panel.
+            let opened = state
+                .aoi
+                .as_ref()
+                .filter(|aoi| aoi.aoi_id == item.id)
+                .and_then(aoi_panel::OpenAoi::map_layer);
+            let image = opened.or_else(|| {
+                state
+                    .nearby
+                    .aoi_images
+                    .get(&item.id)
+                    .map(|(_, image)| image.clone())
+            });
+            aoi_shape(
+                &item.outline,
+                &state.map_tiles,
+                state.map.zoom,
+                image,
+                index,
+            )
         })
         .collect();
     ui.set_aoi_shapes(ModelRc::new(VecModel::from(aoi_shapes)));
@@ -3394,20 +3833,17 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
             return;
         };
         let device_configuration = read_device_config_draft_from_ui(&ui).to_value();
-        if store_for_save_device_name
-            .device_cache()
-            .is_pending(&id)
-            .unwrap_or(false)
-        {
-            // Local-only device: edit it in the cache; it syncs later.
-            match store_for_save_device_name.device_cache().update_local(
-                &id,
-                &name,
-                device_configuration.as_ref(),
-            ) {
+        // Local-only device, signed out, or server unreachable (e.g.
+        // offshore): save to the cache; the next successful refresh sends it.
+        let save_locally =
+            |state: &mut ThirdEyeState, reason: &str| match store_for_save_device_name
+                .device_cache()
+                .update_local(&id, &name, device_configuration.as_ref())
+            {
                 Ok(updated) => {
                     state.devices.status_text = format!(
-                        "Saved device \"{}\" locally (not synced yet).",
+                        "Saved device \"{}\" locally ({reason}). It will sync to the server \
+                         once you are signed in and online.",
                         updated.name
                     );
                     if let Some(row) = state.devices.rows.iter_mut().find(|d| d.id == id) {
@@ -3417,13 +3853,18 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
                 Err(err) => {
                     state.devices.status_text = format!("Failed to save device: {err:#}");
                 }
-            }
+            };
+        if store_for_save_device_name
+            .device_cache()
+            .is_pending(&id)
+            .unwrap_or(false)
+        {
+            save_locally(&mut state, "not synced yet");
             apply_state_to_ui(&ui, &state);
             return;
         }
         if !store_for_save_device_name.api().has_session() {
-            state.devices.status_text =
-                "Sign in first to rename a device (requires internet access).".to_string();
+            save_locally(&mut state, "not signed in");
             apply_state_to_ui(&ui, &state);
             return;
         }
@@ -3432,8 +3873,8 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
             &server_base,
             &id,
             concurrency,
-            name,
-            device_configuration,
+            name.clone(),
+            device_configuration.clone(),
         ) {
             Ok(updated) => {
                 state.devices.status_text = format!("Saved device \"{}\".", updated.name);
@@ -3444,13 +3885,13 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
                     *row = updated;
                 }
             }
+            Err(ApiError::Transport(_)) => save_locally(&mut state, "server unreachable"),
             Err(err) => {
-                let expired = note_api_error(&mut state, &err);
-                state.devices.status_text = if expired {
-                    "Your session has expired. Sign in again to save this device.".to_string()
+                if note_api_error(&mut state, &err) {
+                    save_locally(&mut state, "your session has expired");
                 } else {
-                    format!("Failed to save device: {err}")
-                };
+                    state.devices.status_text = format!("Failed to save device: {err}");
+                }
             }
         }
         apply_state_to_ui(&ui, &state);
@@ -3794,6 +4235,8 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
         state.pinch_start_zoom = None;
         state.pinch_last_step = 0;
     });
+
+    register_aoi_panel_callbacks(ui, &state, &store);
 
     let ui_weak = ui.as_weak();
     let state_for_map_center_on_pin = Rc::clone(&state);
@@ -4330,6 +4773,14 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
             .login(&server_base, &email, &password)
         {
             Ok(outcome) => {
+                // Drops anything a search still running at sign-out wrote
+                // back; the next search refills it for this account.
+                if let Err(err) = store_for_sign_in.nearby_cache().clear() {
+                    eprintln!("failed to clear the nearby cache: {err:#}");
+                }
+                if let Err(err) = store_for_sign_in.aoi_cache().clear() {
+                    eprintln!("failed to clear the AOI cache: {err:#}");
+                }
                 state.auth.is_signed_in = true;
                 state.auth.signed_in_as.clone_from(&outcome.email);
                 // The "Signed in as <email>" line is rendered from
@@ -4365,6 +4816,22 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
         };
         pull_configuration_from_ui(&ui, &mut state, &store_for_sign_out);
         let server_base = state.config.server_base_url.trim().to_owned();
+        // The map's resources are account data: forget them, on disk too.
+        if let Err(err) = store_for_sign_out.nearby_cache().clear() {
+            eprintln!("failed to clear the nearby cache: {err:#}");
+        }
+        let nearby = &mut state.nearby;
+        nearby.items.clear();
+        nearby.items_version += 1;
+        nearby.aoi_images.clear();
+        nearby.covered = None;
+        nearby.saved_at_ms = None;
+        nearby.home_view = HomeView::NotStarted;
+        state.aoi = None;
+        if let Err(err) = store_for_sign_out.aoi_cache().clear() {
+            eprintln!("failed to clear the AOI cache: {err:#}");
+        }
+        apply_aoi_panel_to_ui(&ui, &state);
         match store_for_sign_out.auth().logout(&server_base) {
             Ok(()) => {
                 state.auth.is_signed_in = false;
@@ -5703,6 +6170,7 @@ fn main() -> Result<()> {
         }
     });
     let state = Rc::new(RefCell::new(ThirdEyeState::new(&store)));
+    start_nearby_cache_load(&state.borrow(), &store);
     // Warm up location services in the background so the map can auto-centre
     // without blocking the UI or requiring an explicit user action.
     //
@@ -5844,10 +6312,16 @@ fn main() -> Result<()> {
                     }
                 }
                 // Periodically re-fetch nearby AOI/POI/Intermagnet resources
-                // while Map stays open (no-op if signed out, no fix
-                // yet, or a fetch is already in flight - see the doc comment
+                // while Map stays open (no-op if signed out or a fetch is
+                // already in flight - see the doc comment
                 // on `maybe_start_nearby_fetch`).
+                maybe_start_home_view(&mut state, &poll_store);
                 maybe_start_nearby_fetch(&mut state, &poll_store);
+                // Its status ("searching...", "sign in ...") changes without a
+                // full map refresh; push it only when it differs (cheap per tick).
+                if ui.get_nearby_status().as_str() != state.nearby.status_text {
+                    ui.set_nearby_status(state.nearby.status_text.clone().into());
+                }
             }
             let Ok(mut state) = poll_state.try_borrow_mut() else {
                 return;
@@ -6028,13 +6502,17 @@ fn main() -> Result<()> {
             let auto_update_started = state.poll_auto_update_check();
             let media_changed = poll_media_events(&mut state, &poll_store);
             let update_changed = poll_update_events(&mut state);
-            let nearby_changed = poll_nearby_events(&mut state);
+            let nearby_changed = poll_nearby_events(&mut state) | expire_old_fires(&mut state);
+            let aoi_changed = poll_aoi_events(&mut state);
+            if aoi_changed {
+                apply_aoi_panel_to_ui(&ui, &state);
+            }
             // Keeps a signed-in session usable indefinitely even when the app
             // sits idle; `session_changed` only flips when the session actually
             // ended and the UI has to fall back to the sign-in form.
             maybe_keep_session_alive(&mut state, &poll_store);
             let session_changed = poll_session_events(&mut state);
-            if nearby_changed && state.active_screen == Screen::Map {
+            if (nearby_changed || aoi_changed) && state.active_screen == Screen::Map {
                 apply_map_runtime_to_ui(&ui, &state);
             }
             if media_changed || update_changed || auto_update_started || session_changed {
@@ -6087,6 +6565,7 @@ mod tests {
             lon: 0.0,
             outline: Vec::new(),
             rgb_image: None,
+            observed_at_ms: None,
         };
         // ~111 km per degree: area covers lat in [-0.5, 0.5].
         let area = (0.0, 0.0, 55_000.0);
@@ -6112,6 +6591,7 @@ mod tests {
             lon: 0.0,
             outline: Vec::new(),
             rgb_image: None,
+            observed_at_ms: None,
         };
         let area = (0.0, 0.0, 55_000.0);
         let start = || vec![item("fire", NearbyKind::Fire), item("poi", NearbyKind::Poi)];
@@ -6136,6 +6616,7 @@ mod tests {
             // Centre is ~222 km away, but one vertex reaches into the area.
             outline: vec![(0.2, 0.0), (3.0, 0.0), (3.0, 1.0)],
             rgb_image: None,
+            observed_at_ms: None,
         };
         let mut items = vec![aoi];
         merge_nearby(&mut items, (0.0, 0.0, 55_000.0), Vec::new(), true);
@@ -6152,12 +6633,190 @@ mod tests {
     }
 
     use super::{
-        NearbyKind, NearbyResource, RovLink, ZOOM_SETTLE_TIMEOUT_MS, awaiting_address_hint,
-        awaiting_address_setup, circle_contains, host_header_args, merge_nearby,
-        pinch_zoom_step_from_scale, scroll_zoom_allowed, stream_status_for_display,
-        suggested_client_address,
+        HOME_VIEW_MAX_ZOOM, HomeView, NearbyEvent, NearbyKind, NearbyResource, RovLink,
+        ThirdEyeState, ZOOM_SETTLE_TIMEOUT_MS, apply_home_view, awaiting_address_hint,
+        awaiting_address_setup, circle_contains, expire_old_fires, host_header_args, merge_nearby,
+        pinch_zoom_step_from_scale, poll_nearby_events, scroll_zoom_allowed,
+        stream_status_for_display, suggested_client_address,
     };
     use third_eye_client::network::LinkKind;
+
+    fn poi(lat: f64, lon: f64) -> NearbyResource {
+        NearbyResource {
+            id: format!("{lat},{lon}"),
+            kind: NearbyKind::Poi,
+            name: "POI".to_owned(),
+            lat,
+            lon,
+            outline: Vec::new(),
+            rgb_image: None,
+            observed_at_ms: None,
+        }
+    }
+
+    fn home_state() -> ThirdEyeState {
+        let store = third_eye_client::storage::AppStore::open_in_memory().unwrap();
+        let mut state = ThirdEyeState::new(&store);
+        state.map.lat = None;
+        state.map.lon = None;
+        state
+            .map_tiles
+            .update_visible_size(800.0, 600.0, state.map.zoom);
+        state
+    }
+
+    #[test]
+    fn home_view_fits_the_users_resources_without_a_fix() {
+        let mut state = home_state();
+        let start = (state.map_tiles.offset(), state.map.zoom);
+        let moved = apply_home_view(&mut state, Ok(vec![poi(42.93, 17.17)]), start);
+        assert!(moved);
+        assert_eq!(state.nearby.home_view, HomeView::Done);
+        assert_eq!(state.map.zoom, HOME_VIEW_MAX_ZOOM);
+        let (lat, lon) = state.map_tiles.center_lat_lon(state.map.zoom).unwrap();
+        assert!((lat - 42.93).abs() < 0.01 && (lon - 17.17).abs() < 0.01);
+    }
+
+    #[test]
+    fn home_view_leaves_a_moved_map_or_a_gps_fix_alone() {
+        let mut state = home_state();
+        let start = (state.map_tiles.offset(), state.map.zoom);
+        let moved_by_user = ((start.0.0 + 10.0, start.0.1), start.1);
+        assert!(!apply_home_view(
+            &mut state,
+            Ok(vec![poi(42.93, 17.17)]),
+            moved_by_user
+        ));
+        assert_eq!(state.nearby.home_view, HomeView::Done);
+
+        let mut state = home_state();
+        state.map.lat = Some(45.8);
+        state.map.lon = Some(15.98);
+        let start = (state.map_tiles.offset(), state.map.zoom);
+        assert!(!apply_home_view(
+            &mut state,
+            Ok(vec![poi(42.93, 17.17)]),
+            start
+        ));
+    }
+
+    #[test]
+    fn cached_resources_show_until_the_server_answers() {
+        let mut state = home_state();
+        state.auth.is_signed_in = true;
+        let tx = state.nearby.event_tx.clone();
+        let cached = third_eye_client::storage::nearby_cache::CachedNearby {
+            items: vec![poi(42.93, 17.17)],
+            saved_at_ms: Some(super::current_unix_ms() - 3 * 3600 * 1000),
+        };
+        tx.send(NearbyEvent::Cached {
+            cached,
+            aoi_frames: std::collections::HashMap::new(),
+        })
+        .unwrap();
+        assert!(poll_nearby_events(&mut state));
+        assert_eq!(state.nearby.items.len(), 1);
+        assert!(
+            state
+                .nearby
+                .status_text
+                .contains("1 saved resource(s) from 3h ago")
+        );
+
+        // Offline: the cached items stay and the status says so.
+        state.nearby.fetch_in_progress = true;
+        tx.send(NearbyEvent::Fetched {
+            area: (42.93, 17.17, 10_000.0),
+            result: Err(third_eye_client::storage::api::ApiError::Transport(
+                anyhow::anyhow!("connection refused"),
+            )),
+            aoi_frames: std::collections::HashMap::new(),
+            fire_error: None,
+            fires_total: 0,
+        })
+        .unwrap();
+        poll_nearby_events(&mut state);
+        assert_eq!(state.nearby.items.len(), 1);
+        assert!(
+            state
+                .nearby
+                .status_text
+                .starts_with("Nearby: server unreachable, showing 1 saved")
+        );
+    }
+
+    #[test]
+    fn clicking_an_aoi_fits_it_beside_the_panel() {
+        let mut state = home_state();
+        state
+            .map_tiles
+            .update_visible_size(1200.0, 800.0, state.map.zoom);
+        state.map.zoom = 8;
+        let outline = [
+            (42.93, 17.16),
+            (42.93, 17.18),
+            (42.92, 17.18),
+            (42.92, 17.16),
+        ];
+        super::focus_map_beside_panel(&mut state, &outline);
+        // Zoomed in to the ~1.5 km bay, and centred left of the panel.
+        assert!(state.map.zoom > 12, "zoom {}", state.map.zoom);
+        let (lat, lon) = state.map_tiles.center_lat_lon(state.map.zoom).unwrap();
+        assert!((lat - 42.925).abs() < 0.01);
+        assert!(
+            lon > 17.17,
+            "centre shifted east of the AOI, under the panel: {lon}"
+        );
+        assert!(state.suppress_next_map_flick);
+        // Clicking again at the same zoom glides rather than jumps.
+        state
+            .map_tiles
+            .center_on_location(42.0, 16.0, state.map.zoom);
+        super::focus_map_beside_panel(&mut state, &outline);
+        assert!(state.viewport_anim.is_some());
+    }
+
+    #[test]
+    fn aoi_badge_shows_only_while_the_area_is_small_on_screen() {
+        let state = home_state();
+        // Lumbarda's bay is ~1.5 km across.
+        let outline = [
+            (42.93, 17.16),
+            (42.93, 17.18),
+            (42.92, 17.18),
+            (42.92, 17.16),
+        ];
+        assert!(super::aoi_badge_needed(&outline, &state.map_tiles, 10));
+        assert!(!super::aoi_badge_needed(&outline, &state.map_tiles, 16));
+        assert!(super::aoi_badge_needed(&[], &state.map_tiles, 16));
+    }
+
+    #[test]
+    fn map_drops_fires_no_longer_reported_once_a_minute() {
+        let mut state = home_state();
+        let now = super::current_unix_ms();
+        let fire = |id: &str, hours_ago: i64| NearbyResource {
+            kind: NearbyKind::Fire,
+            observed_at_ms: Some(now - hours_ago * 3_600_000),
+            id: id.to_owned(),
+            ..poi(42.9, 17.1)
+        };
+        state.nearby.items = vec![fire("old", 25), fire("recent", 1), poi(42.9, 17.1)];
+        assert!(expire_old_fires(&mut state));
+        assert_eq!(state.nearby.items.len(), 2);
+        assert!(state.nearby.items.iter().all(|i| i.id != "old"));
+        // Not again before the next minute.
+        state.nearby.items.push(fire("older", 30));
+        assert!(!expire_old_fires(&mut state));
+    }
+
+    #[test]
+    fn home_view_without_resources_keeps_the_map() {
+        let mut state = home_state();
+        let start = (state.map_tiles.offset(), state.map.zoom);
+        assert!(!apply_home_view(&mut state, Ok(Vec::new()), start));
+        assert_eq!((state.map_tiles.offset(), state.map.zoom), start);
+    }
 
     #[test]
     fn forwarder_errors_replace_the_status_only_until_video_arrives() {

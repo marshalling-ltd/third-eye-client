@@ -129,7 +129,7 @@ Point the client at the simulator's addresses as described in [ROV simulator](si
 
 | Command | What it does |
 |---|---|
-| `make requirements` | One-time setup: nightly toolchain plus `cargo-audit`, `cargo-deny`, `cargo-edit`, `cargo-llvm-cov`, `cargo-machete`, `cargo-nextest` and `typos-cli` |
+| `make requirements` | One-time setup: nightly toolchain plus `cargo-audit`, `cargo-deny`, `cargo-edit`, `cargo-llvm-cov`, `cargo-machete`, `cargo-nextest`, `typos-cli` and `openapi-generator-cli` (npm; `make open-api` also needs Java) |
 | `make code` | Update deps, machete, audit, deny, typos, fmt, fix, clippy (pedantic), doc tests |
 | `make check` | `code` + full `nextest` run + `docs` |
 | `make docs` | Strict MkDocs build, the same one CI runs (needs `uv`) |

@@ -2,6 +2,7 @@ import { Button, CheckBox, ComboBox, HorizontalBox, LineEdit, Palette, ScrollVie
 import { Theme } from "theme.slint";
 import { FormField, TextField } from "components/form.slint";
 import { MapTile, MapPage, NearbyPin, AoiShape } from "pages/map_page.slint";
+import { AoiPanelData, AoiChart, AoiSnapshotRow, AoiTick } from "pages/aoi_panel.slint";
 import { StreamPage } from "pages/stream_page.slint";
 import { GpsPage } from "pages/gps_page.slint";
 import { MediaRow, MediaPage } from "pages/media_page.slint";
@@ -191,6 +192,9 @@ export component AppWindow inherits Window {
     in-out property <bool> media_selected_is_image: false;
 
     in-out property <string> map_status;
+    // Nearby AOI/POI/Magnetograph/fire search status, shown on the map.
+    in property <string> nearby_status;
+    in property <AoiPanelData> aoi_panel;
     in-out property <string> corelocation_debug;
     in-out property <string> lat_lon_text;
     in-out property <string> zoom_text;
@@ -303,6 +307,12 @@ export component AppWindow inherits Window {
     callback map_pinch_zoom_update(float, length, length, length, length, length, length);
     callback map_pinch_zoom_end();
     callback center_map_on_pin(length, length, length, length);
+    callback open_aoi(int);
+    callback aoi_close();
+    callback aoi_select_target(int);
+    callback aoi_select_snapshot(int);
+    callback aoi_step(int);
+    callback aoi_chart_clicked(float);
 
     callback start_stream();
     callback stop_stream();
@@ -541,6 +551,8 @@ export component AppWindow inherits Window {
                 map_tiles: root.map_tiles;
                 nearby_pins: root.nearby_pins;
                 aoi_shapes: root.aoi_shapes;
+                nearby_status: root.nearby_status;
+                aoi_panel: root.aoi_panel;
                 map_pin_world_x: root.map_pin_world_x;
                 map_pin_world_y: root.map_pin_world_y;
                 map_has_pin: root.map_has_pin;
@@ -566,6 +578,12 @@ export component AppWindow inherits Window {
                 map_pinch_zoom_update(a, b, c, d, e, f, g) => { root.map_pinch_zoom_update(a, b, c, d, e, f, g); }
                 map_pinch_zoom_end => { root.map_pinch_zoom_end(); }
                 center_map_on_pin(a, b, c, d) => { root.center_map_on_pin(a, b, c, d); }
+                open_aoi(i) => { root.open_aoi(i); }
+                aoi_close => { root.aoi_close(); }
+                aoi_select_target(i) => { root.aoi_select_target(i); }
+                aoi_select_snapshot(i) => { root.aoi_select_snapshot(i); }
+                aoi_step(d) => { root.aoi_step(d); }
+                aoi_chart_clicked(f) => { root.aoi_chart_clicked(f); }
                 navigate_nmea => { root.open_settings_section(Sections.gps); }
             }
         }

@@ -101,7 +101,8 @@ sequenceDiagram
 |---|---|---|
 | Account | `POST /api/v1/account/login`, `POST /api/v1/account/refresh-access-token`, `GET /api/v1/account/logout` | Refresh token lives only in the `HttpOnly` cookie |
 | Devices | `GET` / `POST /api/v1/devices`, `GET` / `PATCH` / `DELETE /api/v1/devices/{id}`, `GET /api/v1/profile/info` | Typed client from `generated/`; edits are optimistic-locked via `concurrency` |
-| Nearby | `POST /api/v1/search` (`aoi`, `poi`, `intermagnet_analysis`) | Hand-written client; re-fetched while the Map is open |
+| Nearby | `POST /api/v1/search` (`aoi`, `poi`, `intermagnet_analysis`) | Hand-written client; searches the area the Map shows (no location fix needed) and re-fetches while the Map is open; without a fix, the Map opens on all of the user's resources (search without a location); results are kept in `nearby_cache` |
+| AOI panel | `GET /api/v1/aois/{id}` (for the unique `name_url` and colour scales), then the public `/api/v1/aoi-interactive-maps/{name_url}/aggregated-results` and `.../images/{image_id}` | Generated client; a worker per opened AOI prefetches every snapshot into the cache |
 
 The `rest_outbox` table and its retry worker are in place for writes that must survive a crash or restart, but no feature enqueues into it yet.
 
@@ -112,6 +113,8 @@ The `rest_outbox` table and its retry worker are in place for writes that must s
 | `settings` | Configuration key/value pairs |
 | `auth_session`, `http_cookies` | Signed-in user and the persistent cookie jar |
 | `devices_cache` | Last known devices, for offline use |
+| `aoi_overview_cache`, `aoi_snapshot_cache`, `aoi_snapshot_layer_cache` | Opened AOIs: time series, and each snapshot's visibility and per-target PNG layers; cleared on sign-out |
+| `nearby_cache` | Last AOIs/POIs/Magnetograph analyses/fires the Map found (with AOI images), by area; cleared on sign-out |
 | `media_sync`, `capture_metadata` | Mirror of the ROV file list, download state, per-capture telemetry |
 | `map_tile_cache` | OSM tiles as PNG blobs, evicted least-recently-used |
 | `user_status_events` | Per-media status events, kept for upload to the server |

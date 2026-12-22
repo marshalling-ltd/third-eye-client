@@ -31,11 +31,22 @@ The live camera from the ROV fills the window.
 
     ![Map, dark theme](../assets/screenshots/map_1.png)
 
-The map shows where you are, using a GPS at the surface.
+The map shows where you are, using a GPS at the surface. Until there is a position, and while you are signed in, it opens on your own areas and points of interest instead, so you start where your work is. Once you move the map yourself it stays where you put it.
 
 - **Top left**: the GPS source and how old the last fix is. Click it to open **Settings → GPS**.
 - **Marker**: your position, with its coordinates underneath.
 - **Bottom right**: zoom in, zoom out, and centre on your position. The corner also shows how much map is saved for offline use.
+- **Bottom left**: the scale, and above it what was found around the area you are looking at.
+
+While you are signed in, the map also shows what the third-eye server knows about the area in view: areas of interest (with their latest satellite image), points of interest, Magnetograph analyses, and active fires detected by satellite in the last 24 hours (NASA FIRMS). A search runs shortly after you stop panning or zooming, and again every minute. Fires are shown for up to 2,000 km around the centre of the view and at most 5,000 at a time, newest first. When an area has more, the label says so: zoom in to see them all. Results are saved, so they also show offline; see [Working offline](../explanation/offline-and-storage.md).
+
+Zoomed out, an area of interest is marked with a red badge, like the fire and Magnetograph icons. Closer in, its outline and image take over. Click an area of interest to open its panel on the right; the map zooms to show the whole area beside the panel:
+
+- **View** switches the layer drawn over the area: **RGB** (the satellite image), **POLLUTION**, **CHL**, **TSM** or **CDOM**, whichever the analysis produced. The colour legend of the layer is shown under the date.
+- The arrows and the **Snapshot** list choose which satellite pass to show, newest first, with how much of it was clear of cloud (**Visibility**).
+- The charts show each value's average over the area for every snapshot. Snapshots are placed by their date, so gaps between passes show as gaps. Each chart's height follows the layer's colour legend, so a high point means the same as a warm colour on the map. POLLUTION is shown as its classes P1 to P5, one band each. The other charts are marked with the legend's ticks (for example 0, 2, 4, 6, 8, 12) at equal steps, as on the legend. Click a chart to jump to the snapshot at that date; the dot marks the one shown.
+
+Once an area is opened, all its snapshots are downloaded in the background and saved, so it can be browsed offline later. Close the panel with **✕**.
 
 How the position gets there is explained in [How position gets onto the map](../explanation/gps-and-position.md), and offline maps in [Working offline](../explanation/offline-and-storage.md).
 
@@ -51,7 +62,7 @@ How the position gets there is explained in [How position gets onto the map](../
 
 Profile holds what belongs to your account: **Server**, **Account** and **Devices**. Each device stores how to reach one ROV: its network address, video (RTSP) login, telemetry port, and capture options such as burst count and JPEG or PNG.
 
-Buttons along the bottom save or discard changes, make the device the active one, or go straight to its live video. Devices are saved to the server and kept on your computer, so they still work offshore without internet.
+Buttons along the bottom save or discard changes, make the device the active one, or go straight to its live video. Devices are saved to the server and kept on your computer, so they still work offshore without internet. If you create or edit a device while signed out or offline, it is saved on your computer and marked **Pending upload**. The next time the device list refreshes while you are signed in and online, the change is sent to the server. If someone else changed the same device on the server in the meantime, the server's version is kept and the status line says so.
 
 ## Settings
 

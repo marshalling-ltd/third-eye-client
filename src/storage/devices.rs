@@ -44,6 +44,9 @@ pub struct DeviceSummary {
     pub configuration: Option<String>,
     /// Local-only: created in the app and not yet synced to the platform.
     pub pending_sync: bool,
+    /// Known to the server, but edited locally (offline or signed out) and
+    /// the `PATCH` not sent yet. Sent by [`DeviceCacheStore::sync_pending`].
+    pub pending_update: bool,
 }
 
 impl From<DeviceModel> for DeviceSummary {
@@ -58,6 +61,7 @@ impl From<DeviceModel> for DeviceSummary {
             concurrency: model.concurrency,
             configuration: model.configuration.map(|value| value.to_string()),
             pending_sync: false,
+            pending_update: false,
         }
     }
 }
@@ -74,6 +78,7 @@ impl From<PagedResponseDeviceModelItemsInner> for DeviceSummary {
             concurrency: model.concurrency,
             configuration: model.configuration.map(|value| value.to_string()),
             pending_sync: false,
+            pending_update: false,
         }
     }
 }
@@ -244,7 +249,7 @@ impl DeviceCacheStore {
     pub fn list_cached(&self) -> Result<Vec<DeviceSummary>> {
         let conn = self.db.lock().expect("devices_cache mutex poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, name, category, device_type, created_at, updated_at, concurrency, configuration_json, pending_sync
+            "SELECT id, name, category, device_type, created_at, updated_at, concurrency, configuration_json, pending_sync, pending_update
              FROM devices_cache ORDER BY name COLLATE NOCASE",
         )?;
         let rows = stmt
@@ -258,7 +263,7 @@ impl DeviceCacheStore {
     pub fn selected(&self) -> Result<Option<DeviceSummary>> {
         let conn = self.db.lock().expect("devices_cache mutex poisoned");
         conn.query_row(
-            "SELECT id, name, category, device_type, created_at, updated_at, concurrency, configuration_json, pending_sync
+            "SELECT id, name, category, device_type, created_at, updated_at, concurrency, configuration_json, pending_sync, pending_update
              FROM devices_cache WHERE is_selected = 1 LIMIT 1",
             [],
             row_to_device_summary,
@@ -271,7 +276,9 @@ impl DeviceCacheStore {
     /// existing `is_selected` flag for devices that already existed (the
     /// active-device choice is a local preference, independent of what the
     /// server returns) and drops cached rows for devices no longer present
-    /// server-side. Local-only devices (`pending_sync = 1`) are never dropped.
+    /// server-side. Local-only devices (`pending_sync = 1`) are never dropped,
+    /// and devices with an unsent local edit (`pending_update = 1`) keep their
+    /// local copy until [`Self::sync_pending`] has sent it.
     pub fn replace_all(&self, devices: &[DeviceSummary]) -> Result<()> {
         let conn = self.db.lock().expect("devices_cache mutex poisoned");
         let tx = conn
@@ -290,7 +297,8 @@ impl DeviceCacheStore {
                      updated_at = excluded.updated_at,
                      concurrency = excluded.concurrency,
                      configuration_json = excluded.configuration_json,
-                     cached_at_ms = excluded.cached_at_ms",
+                     cached_at_ms = excluded.cached_at_ms
+                 WHERE devices_cache.pending_update = 0",
             )?;
             for device in devices {
                 upsert.execute(params![
@@ -322,6 +330,7 @@ impl DeviceCacheStore {
 
     /// Upserts a single device (used after create/rename), preserving
     /// `is_selected` for existing rows and defaulting new rows to unselected.
+    /// `device` is the server's copy, so any unsent local edit is cleared.
     pub fn upsert(&self, device: &DeviceSummary) -> Result<()> {
         let conn = self.db.lock().expect("devices_cache mutex poisoned");
         conn.execute(
@@ -335,7 +344,8 @@ impl DeviceCacheStore {
                  updated_at = excluded.updated_at,
                  concurrency = excluded.concurrency,
                  configuration_json = excluded.configuration_json,
-                 cached_at_ms = excluded.cached_at_ms",
+                 cached_at_ms = excluded.cached_at_ms,
+                 pending_update = 0",
             params![
                 device.id,
                 device.name,
@@ -374,6 +384,7 @@ impl DeviceCacheStore {
             concurrency: uuid::Uuid::new_v4(),
             configuration: configuration.map(ToString::to_string),
             pending_sync: true,
+            pending_update: false,
         };
         conn.execute(
             "INSERT INTO devices_cache(id, name, category, device_type, created_at, updated_at, concurrency, configuration_json, is_selected, cached_at_ms, pending_sync)
@@ -412,7 +423,7 @@ impl DeviceCacheStore {
     pub fn pending(&self) -> Result<Vec<DeviceSummary>> {
         let conn = self.db.lock().expect("devices_cache mutex poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, name, category, device_type, created_at, updated_at, concurrency, configuration_json, pending_sync
+            "SELECT id, name, category, device_type, created_at, updated_at, concurrency, configuration_json, pending_sync, pending_update
              FROM devices_cache WHERE pending_sync = 1 ORDER BY created_at, id",
         )?;
         let rows = stmt
@@ -422,7 +433,10 @@ impl DeviceCacheStore {
         Ok(rows)
     }
 
-    /// Edits a still-local device in place (name and, if given, configuration).
+    /// Saves an edit (name and, if given, configuration) to the cache only, for
+    /// when the server can't be reached. A local-only device is simply edited;
+    /// a device the server knows is marked `pending_update` so the next
+    /// [`Self::sync_pending`] sends the edit.
     pub fn update_local(
         &self,
         id: &str,
@@ -434,20 +448,47 @@ impl DeviceCacheStore {
             "UPDATE devices_cache
              SET name = ?2,
                  configuration_json = COALESCE(?3, configuration_json),
-                 updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-             WHERE id = ?1 AND pending_sync = 1",
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+                 pending_update = 1 - pending_sync
+             WHERE id = ?1",
             params![id, name, configuration.map(ToString::to_string)],
         )?;
         if changed == 0 {
-            anyhow::bail!("device {id} is not a local-only device");
+            anyhow::bail!("device {id} is not in the local cache; refresh devices first");
         }
         conn.query_row(
-            "SELECT id, name, category, device_type, created_at, updated_at, concurrency, configuration_json, pending_sync
+            "SELECT id, name, category, device_type, created_at, updated_at, concurrency, configuration_json, pending_sync, pending_update
              FROM devices_cache WHERE id = ?1",
             params![id],
             row_to_device_summary,
         )
         .context("reading updated local device")
+    }
+
+    /// Synced devices with an unsent local edit, oldest edit first.
+    pub fn pending_updates(&self) -> Result<Vec<DeviceSummary>> {
+        let conn = self.db.lock().expect("devices_cache mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, name, category, device_type, created_at, updated_at, concurrency, configuration_json, pending_sync, pending_update
+             FROM devices_cache WHERE pending_update = 1 AND pending_sync = 0 ORDER BY updated_at, id",
+        )?;
+        let rows = stmt
+            .query_map([], row_to_device_summary)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .context("reading devices with unsent edits")?;
+        Ok(rows)
+    }
+
+    /// Drops the unsent-edit flag on `id` so the next server refresh replaces
+    /// the local copy (used when the server rejected the edit).
+    fn clear_pending_update(&self, id: &str) -> Result<()> {
+        let conn = self.db.lock().expect("devices_cache mutex poisoned");
+        conn.execute(
+            "UPDATE devices_cache SET pending_update = 0 WHERE id = ?1",
+            params![id],
+        )
+        .context("clearing unsent device edit")?;
+        Ok(())
     }
 
     /// Replaces the local-only device `local_id` with the server's copy after
@@ -497,9 +538,14 @@ impl DeviceCacheStore {
         Ok(())
     }
 
-    /// Creates every local-only device on the server. Stops at the first
-    /// failure (leaving the rest pending) and returns that error alongside how
-    /// many were synced.
+    /// Creates every local-only device on the server, then sends every unsent
+    /// edit of a synced device. Returns how many changes were synced plus a
+    /// message for anything that wasn't.
+    ///
+    /// A network or session failure stops the sync and leaves the rest
+    /// pending. An edit the server rejects (4xx, e.g. the device was changed
+    /// elsewhere so `concurrency` is stale, or it was deleted) is dropped: the
+    /// server's copy wins on the following refresh.
     pub fn sync_pending(
         &self,
         client: &DevicesClient,
@@ -524,7 +570,44 @@ impl DeviceCacheStore {
             }
             synced += 1;
         }
-        (synced, None)
+
+        let edited = match self.pending_updates() {
+            Ok(rows) => rows,
+            Err(err) => return (synced, Some(format!("{err:#}"))),
+        };
+        let mut rejected = Vec::new();
+        for local in edited {
+            let configuration = local
+                .configuration
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok());
+            match client.update(
+                server_base,
+                &local.id,
+                local.concurrency,
+                local.name.clone(),
+                configuration,
+            ) {
+                Ok(updated) => {
+                    if let Err(err) = self.upsert(&updated) {
+                        return (synced, Some(format!("{err:#}")));
+                    }
+                    synced += 1;
+                }
+                Err(ApiError::Server { status, message }) if status.is_client_error() => {
+                    if let Err(err) = self.clear_pending_update(&local.id) {
+                        return (synced, Some(format!("{err:#}")));
+                    }
+                    rejected.push(format!(
+                        "the server kept its copy of \"{}\" (HTTP {status}: {message})",
+                        local.name
+                    ));
+                }
+                Err(err) => return (synced, Some(err.to_string())),
+            }
+        }
+        let error = (!rejected.is_empty()).then(|| rejected.join("; "));
+        (synced, error)
     }
 
     /// Removes a device from the cache (used after a successful delete).
@@ -578,6 +661,7 @@ fn row_to_device_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceSumm
         concurrency,
         configuration: row.get(7)?,
         pending_sync: row.get::<_, i64>(8)? != 0,
+        pending_update: row.get::<_, i64>(9)? != 0,
     })
 }
 
@@ -651,6 +735,7 @@ mod tests {
             concurrency: uuid::Uuid::new_v4(),
             configuration: None,
             pending_sync: false,
+            pending_update: false,
         }
     }
 
@@ -797,7 +882,7 @@ mod tests {
     }
 
     #[test]
-    fn update_local_only_touches_pending_devices() {
+    fn update_local_edits_a_local_only_device_in_place() {
         let store = AppStore::open_in_memory().unwrap();
         let cache = store.device_cache();
         let local = cache.create_local("Old", None).unwrap();
@@ -805,8 +890,118 @@ mod tests {
         let updated = cache.update_local(&local.id, "New", Some(&cfg)).unwrap();
         assert_eq!(updated.name, "New");
         assert_eq!(updated.configuration.as_deref(), Some(r#"{"k":1}"#));
+        assert!(updated.pending_sync);
+        assert!(!updated.pending_update, "still a create, not an edit");
+        assert!(cache.pending_updates().unwrap().is_empty());
+        assert!(cache.update_local("missing", "X", None).is_err());
+    }
+
+    #[test]
+    fn update_local_on_synced_device_survives_server_refresh() {
+        let store = AppStore::open_in_memory().unwrap();
+        let cache = store.device_cache();
         cache.upsert(&sample_summary("id-a", "Synced")).unwrap();
-        assert!(cache.update_local("id-a", "X", None).is_err());
+        let updated = cache.update_local("id-a", "Edited offline", None).unwrap();
+        assert!(updated.pending_update);
+        assert!(!updated.pending_sync);
+        // A refresh carrying the old server copy must not undo the edit.
+        cache
+            .replace_all(&[sample_summary("id-a", "Synced")])
+            .unwrap();
+        let listed = cache.list_cached().unwrap();
+        assert_eq!(listed[0].name, "Edited offline");
+        assert_eq!(cache.pending_updates().unwrap().len(), 1);
+        // A successful save (server copy) clears the flag.
+        cache.upsert(&sample_summary("id-a", "Saved")).unwrap();
+        assert!(cache.pending_updates().unwrap().is_empty());
+    }
+
+    fn cache_synced_device(cache: &DeviceCacheStore, id: uuid::Uuid, concurrency: uuid::Uuid) {
+        let mut device = sample_summary(&id.to_string(), "Synced");
+        device.concurrency = concurrency;
+        cache.upsert(&device).unwrap();
+    }
+
+    #[test]
+    fn sync_pending_sends_offline_edits() {
+        let mut server = mockito::Server::new();
+        let store = AppStore::open_in_memory().unwrap();
+        sign_in(&store, &mut server);
+        let cache = store.device_cache();
+        let id = uuid::Uuid::new_v4();
+        let concurrency = uuid::Uuid::new_v4();
+        cache_synced_device(cache, id, concurrency);
+        cache.set_selected(&id.to_string()).unwrap();
+        let cfg = serde_json::json!({"host": "192.168.1.88"});
+        cache
+            .update_local(&id.to_string(), "Edited offline", Some(&cfg))
+            .unwrap();
+
+        let new_concurrency = uuid::Uuid::new_v4();
+        let patch = server
+            .mock("PATCH", format!("/api/v1/devices/{id}").as_str())
+            .match_body(mockito::Matcher::PartialJson(serde_json::json!({
+                "concurrency": concurrency,
+                "name": "Edited offline",
+                "configuration": {"host": "192.168.1.88"},
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(device_model_json(id, new_concurrency, "Edited offline").to_string())
+            .create();
+
+        let (synced, error) = cache.sync_pending(store.devices(), &server.url());
+        patch.assert();
+        assert_eq!((synced, error), (1, None));
+        assert!(cache.pending_updates().unwrap().is_empty());
+        let selected = cache.selected().unwrap().expect("selection kept");
+        assert_eq!(selected.name, "Edited offline");
+        assert_eq!(selected.concurrency, new_concurrency);
+    }
+
+    #[test]
+    fn sync_pending_rejected_edit_lets_server_copy_win() {
+        let mut server = mockito::Server::new();
+        let store = AppStore::open_in_memory().unwrap();
+        sign_in(&store, &mut server);
+        let cache = store.device_cache();
+        let id = uuid::Uuid::new_v4();
+        cache_synced_device(cache, id, uuid::Uuid::new_v4());
+        cache.update_local(&id.to_string(), "Mine", None).unwrap();
+        server
+            .mock("PATCH", format!("/api/v1/devices/{id}").as_str())
+            .with_status(409)
+            .with_body("stale concurrency")
+            .create();
+
+        let (synced, error) = cache.sync_pending(store.devices(), &server.url());
+        assert_eq!(synced, 0);
+        assert!(error.expect("rejection reported").contains("\"Mine\""));
+        assert!(cache.pending_updates().unwrap().is_empty());
+        cache
+            .replace_all(&[sample_summary(&id.to_string(), "Theirs")])
+            .unwrap();
+        assert_eq!(cache.list_cached().unwrap()[0].name, "Theirs");
+    }
+
+    #[test]
+    fn sync_pending_server_failure_keeps_edit_pending() {
+        let mut server = mockito::Server::new();
+        let store = AppStore::open_in_memory().unwrap();
+        sign_in(&store, &mut server);
+        let cache = store.device_cache();
+        let id = uuid::Uuid::new_v4();
+        cache_synced_device(cache, id, uuid::Uuid::new_v4());
+        cache.update_local(&id.to_string(), "Mine", None).unwrap();
+        server
+            .mock("PATCH", format!("/api/v1/devices/{id}").as_str())
+            .with_status(503)
+            .create();
+
+        let (synced, error) = cache.sync_pending(store.devices(), &server.url());
+        assert_eq!(synced, 0);
+        assert!(error.is_some());
+        assert_eq!(cache.pending_updates().unwrap().len(), 1);
     }
 
     #[test]

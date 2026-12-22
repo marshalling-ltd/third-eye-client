@@ -29,20 +29,35 @@ use super::api::{ApiError, ApiSession, BACKEND_HTTP_TIMEOUT};
 /// schema doesn't document units for `r`; meters is an assumption.
 pub const MIN_SEARCH_RADIUS_M: f64 = 5_000.0;
 
-/// Largest radius, in meters, searched for AOI/POI/Magnetograph/fires. The
-/// platform documents no maximum, so this is a client-side guard: zoomed out
-/// further than this we only show what is already loaded.
-pub const MAX_SEARCH_RADIUS_M: f64 = 200_000.0;
+/// Largest radius, in meters, searched for AOI/POI/Magnetograph/fires: a
+/// whole sea or region. The platform has no maximum; this client-side guard
+/// keeps a world-wide view from asking for (and drawing) every fire on Earth,
+/// so zoomed out further only the middle of the view is searched.
+pub const MAX_SEARCH_RADIUS_M: f64 = 2_000_000.0;
 
 /// How far back, in hours, to look for fire detections.
 pub const FIRE_LOOKBACK_HOURS: u64 = 24;
 
-/// Maximum fire detections requested per refresh.
-const FIRE_RESULT_LIMIT: i64 = 200;
+/// Most fire detections fetched (and drawn) per search, newest first.
+pub const MAX_FIRES_PER_SEARCH: usize = 5_000;
+
+/// Fire detections requested per page. The platform has no page-size cap,
+/// so this is normally one request: every page costs the platform a COUNT
+/// and a SELECT over the last 24 h of detections. Paging (stopping on the
+/// reported total) still covers a server that returns fewer per page.
+const FIRE_PAGE_SIZE: i64 = MAX_FIRES_PER_SEARCH as i64;
+
+/// Fires found by one search: up to [`MAX_FIRES_PER_SEARCH`] pins, plus how
+/// many the platform has in that area in total.
+#[derive(Clone, Debug)]
+pub struct FireSearch {
+    pub fires: Vec<NearbyResource>,
+    pub total: usize,
+}
 
 /// Kind of resource returned by `/api/v1/search`, matching the
 /// `SearchResourceType` enum in the OpenAPI schema.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NearbyKind {
     Poi,
     Aoi,
@@ -67,6 +82,9 @@ pub struct NearbyResource {
     /// AOIs whose RGB analysis hasn't succeeded yet). It covers exactly the
     /// bounding box of `outline`.
     pub rgb_image: Option<RgbImage>,
+    /// When a fire was detected by the satellite (Unix ms); `None` for other
+    /// kinds. A detection counts as active for [`FIRE_LOOKBACK_HOURS`].
+    pub observed_at_ms: Option<i64>,
 }
 
 /// An AOI's RGB image as returned by the search.
@@ -106,45 +124,56 @@ impl SearchClient {
     }
 
     /// Active-fire detections (NASA FIRMS) within `radius_m` meters of
-    /// `(lat, lon)` over the last [`FIRE_LOOKBACK_HOURS`], via the generated
-    /// `firms_area_record_handler_api`.
+    /// `(lat, lon)` over the last [`FIRE_LOOKBACK_HOURS`], newest first, via
+    /// the generated `firms_area_record_handler_api`. Pages through the
+    /// results until all are fetched or [`MAX_FIRES_PER_SEARCH`] is reached.
     pub fn fires(
         &self,
         server_base: &str,
         lat: f64,
         lon: f64,
         radius_m: f64,
-    ) -> Result<Vec<NearbyResource>, ApiError> {
+    ) -> Result<FireSearch, ApiError> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let from = now.saturating_sub(FIRE_LOOKBACK_HOURS * 3600);
         let (acquired_from, acquired_to) = (rfc3339_utc(from), rfc3339_utc(now));
-        let page = self
-            .api
-            .call(server_base, &self.async_http, |configuration| {
-                let schema = SearchFirmsAreaRecordsSchema::new(
-                    acquired_from.clone(),
-                    acquired_to.clone(),
-                    SpatialFilterSchema::new(lat, lon, radius_m),
-                );
-                async move {
-                    firms_area_record_handler_api::search_firms_area_records_handler(
-                        &configuration,
-                        schema,
-                        None,
-                        Some(FIRE_RESULT_LIMIT),
-                        Some("acquired_at"),
-                        Some(true),
-                    )
-                    .await
-                }
-            })?;
-        Ok(page
-            .items
-            .into_iter()
-            .map(|record| fire_resource(&record))
-            .collect())
+        let mut fires = Vec::new();
+        let mut total = 0;
+        for page_number in 1_i64.. {
+            let page = self
+                .api
+                .call(server_base, &self.async_http, |configuration| {
+                    let schema = SearchFirmsAreaRecordsSchema::new(
+                        acquired_from.clone(),
+                        acquired_to.clone(),
+                        SpatialFilterSchema::new(lat, lon, radius_m),
+                    );
+                    async move {
+                        firms_area_record_handler_api::search_firms_area_records_handler(
+                            &configuration,
+                            schema,
+                            Some(page_number),
+                            Some(FIRE_PAGE_SIZE),
+                            Some("acquired_at"),
+                            Some(true),
+                        )
+                        .await
+                    }
+                })?;
+            total = usize::try_from(page.total).unwrap_or(0);
+            let empty = page.items.is_empty();
+            fires.extend(page.items.iter().map(fire_resource));
+            if empty || fires.len() >= total.min(MAX_FIRES_PER_SEARCH) {
+                break;
+            }
+        }
+        fires.truncate(MAX_FIRES_PER_SEARCH);
+        Ok(FireSearch {
+            total: total.max(fires.len()),
+            fires,
+        })
     }
 
     /// `POST /api/v1/search` for `aoi`/`poi`/`intermagnet_analysis` resources
@@ -160,6 +189,24 @@ impl SearchClient {
         lon: f64,
         radius_m: f64,
     ) -> Result<Vec<NearbyResource>, ApiError> {
+        // AOIs come back with their processed RGB image when there is one.
+        self.search_resources(server_base, Some((lat, lon, radius_m)), true)
+    }
+
+    /// `POST /api/v1/search` without a location: every AOI/POI/Magnetograph
+    /// analysis the signed-in user can see, wherever it is. Used to point the
+    /// map at the user's own resources when there is no GPS fix. No RGB
+    /// images: only positions are needed.
+    pub fn my_resources(&self, server_base: &str) -> Result<Vec<NearbyResource>, ApiError> {
+        self.search_resources(server_base, None, false)
+    }
+
+    fn search_resources(
+        &self,
+        server_base: &str,
+        location: Option<(f64, f64, f64)>,
+        include_rgb_images: bool,
+    ) -> Result<Vec<NearbyResource>, ApiError> {
         let base_url = Url::parse(server_base.trim())
             .with_context(|| format!("invalid server URL {}", server_base.trim()))
             .map_err(ApiError::Transport)?;
@@ -167,12 +214,13 @@ impl SearchClient {
             .join("/api/v1/search")
             .context("building search URL")
             .map_err(ApiError::Transport)?;
-        let body = json!({
-            "location": { "lat": lat, "lon": lon, "r": radius_m },
+        let mut body = json!({
             "resource_types": ["aoi", "poi", "intermagnet_analysis"],
-            // AOIs come back with their processed RGB image when there is one.
-            "include_rgb_images": true,
+            "include_rgb_images": include_rgb_images,
         });
+        if let Some((lat, lon, radius_m)) = location {
+            body["location"] = json!({ "lat": lat, "lon": lon, "r": radius_m });
+        }
         self.api.call_with_token(server_base, |access_token| {
             let response = self
                 .http
@@ -199,7 +247,7 @@ impl SearchClient {
 }
 
 /// Decodes a base64 image payload, tolerating a `data:image/...;base64,` prefix.
-fn decode_base64_image(encoded: String) -> Option<Vec<u8>> {
+pub(crate) fn decode_base64_image(encoded: String) -> Option<Vec<u8>> {
     use base64::Engine;
     let payload = encoded.split_once(',').map_or(encoded.as_str(), |(_, b)| b);
     base64::engine::general_purpose::STANDARD
@@ -229,6 +277,7 @@ fn fire_resource(record: &PagedResponseFirmsAreaRecordItemsInner) -> NearbyResou
         lon: record.longitude,
         outline: Vec::new(),
         rgb_image: None,
+        observed_at_ms: crate::formatting::parse_rfc3339_ms(&record.acquired_at),
     }
 }
 
@@ -282,6 +331,7 @@ fn parse_item(item: &Value) -> Option<NearbyResource> {
                 lon,
                 outline: Vec::new(),
                 rgb_image: None,
+                observed_at_ms: None,
             })
         }
         "intermagnet_analysis" => {
@@ -295,6 +345,7 @@ fn parse_item(item: &Value) -> Option<NearbyResource> {
                 lon,
                 outline: Vec::new(),
                 rgb_image: None,
+                observed_at_ms: None,
             })
         }
         "aoi" => {
@@ -308,6 +359,7 @@ fn parse_item(item: &Value) -> Option<NearbyResource> {
                 lon,
                 outline: first_ring(area).unwrap_or_default(),
                 rgb_image: parse_rgb_image(data.get("rgb_image")),
+                observed_at_ms: None,
             })
         }
         _ => None,
@@ -405,8 +457,8 @@ fn collect_coordinate_pairs(value: &Value, sum_lat: &mut f64, sum_lon: &mut f64,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{ApiError, MAX_SEARCH_RADIUS_M, NearbyKind, parse_items, rfc3339_utc};
+pub(crate) mod tests {
+    use super::{ApiError, MAX_FIRES_PER_SEARCH, NearbyKind, parse_items, rfc3339_utc};
     use serde_json::json;
 
     #[test]
@@ -527,7 +579,7 @@ mod tests {
 
     // ---- SearchClient::nearby (mocked server) ------------------------------
 
-    fn signed_in_store(server: &mut mockito::Server) -> crate::storage::AppStore {
+    pub(crate) fn signed_in_store(server: &mut mockito::Server) -> crate::storage::AppStore {
         use base64::Engine;
         let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let header = engine.encode(br#"{"alg":"none","typ":"JWT"}"#);
@@ -593,15 +645,100 @@ mod tests {
             )
             .create();
 
-        let fires = store
+        let found = store
             .search()
-            .fires(&server.url(), 42.6, 18.1, MAX_SEARCH_RADIUS_M)
+            .fires(&server.url(), 42.6, 18.1, 200_000.0)
             .expect("fires succeed");
         mock.assert();
+        assert_eq!(found.total, 1);
+        let fires = found.fires;
         assert_eq!(fires.len(), 1);
         assert_eq!(fires[0].kind, NearbyKind::Fire);
         assert!(fires[0].name.contains("12.5 MW"));
         assert_eq!((fires[0].lat, fires[0].lon), (42.7, 18.2));
+    }
+
+    /// A FIRMS page of `count` detections, the platform reporting `total`.
+    fn fire_page(page: i64, count: usize, total: i64) -> String {
+        let items: Vec<_> = (0..count)
+            .map(|i| {
+                json!({
+                    "acquired_at": "2026-11-10T01:00:00Z", "confidence": "high",
+                    "created_at": "2026-11-10T01:05:00Z", "daynight": "N", "frp": 1.0,
+                    "latitude": 9.0, "longitude": 8.0 + i as f64 * 1e-4, "satellite": "N20",
+                    "scan": 0.4, "source": "VIIRS_NOAA20_NRT", "track": 0.4
+                })
+            })
+            .collect();
+        json!({"items": items, "limit": 5000, "page": page, "total": total}).to_string()
+    }
+
+    fn mock_fire_page(
+        server: &mut mockito::Server,
+        page: i64,
+        count: usize,
+        total: i64,
+    ) -> mockito::Mock {
+        server
+            .mock("POST", "/api/v1/firms/area-records/search")
+            .match_query(mockito::Matcher::AllOf(vec![
+                mockito::Matcher::UrlEncoded("page".into(), page.to_string()),
+                mockito::Matcher::UrlEncoded("limit".into(), "5000".into()),
+            ]))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(fire_page(page, count, total))
+            .create()
+    }
+
+    #[test]
+    fn fires_come_in_one_request() {
+        let mut server = mockito::Server::new();
+        let store = signed_in_store(&mut server);
+        let first = mock_fire_page(&mut server, 1, 1500, 1500);
+        let second = mock_fire_page(&mut server, 2, 0, 1500).expect(0);
+
+        let found = store
+            .search()
+            .fires(&server.url(), 9.0, 8.0, 200_000.0)
+            .expect("fires succeed");
+        first.assert();
+        second.assert();
+        assert_eq!((found.fires.len(), found.total), (1500, 1500));
+    }
+
+    #[test]
+    fn fires_page_on_the_total_when_the_server_sends_fewer() {
+        // A server capping pages at 1000 must not look like the last page.
+        let mut server = mockito::Server::new();
+        let store = signed_in_store(&mut server);
+        let first = mock_fire_page(&mut server, 1, 1000, 1500);
+        let second = mock_fire_page(&mut server, 2, 500, 1500);
+
+        let found = store
+            .search()
+            .fires(&server.url(), 9.0, 8.0, 200_000.0)
+            .expect("fires succeed");
+        first.assert();
+        second.assert();
+        assert_eq!((found.fires.len(), found.total), (1500, 1500));
+    }
+
+    #[test]
+    fn fires_stop_at_the_cap_and_report_the_total() {
+        let mut server = mockito::Server::new();
+        let store = signed_in_store(&mut server);
+        let first = mock_fire_page(&mut server, 1, MAX_FIRES_PER_SEARCH, 12_000);
+        let second = mock_fire_page(&mut server, 2, 1000, 12_000).expect(0);
+
+        let found = store
+            .search()
+            .fires(&server.url(), 9.0, 8.0, 2_000_000.0)
+            .expect("fires succeed");
+        first.assert();
+        second.assert();
+        assert_eq!(found.fires.len(), MAX_FIRES_PER_SEARCH);
+        assert_eq!(found.total, 12_000);
     }
 
     #[test]

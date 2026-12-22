@@ -16,22 +16,26 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
 
+pub mod aoi_analysis;
 pub mod api;
 pub mod auth;
 pub mod config;
 pub mod db;
 pub mod devices;
 pub mod media;
+pub mod nearby_cache;
 pub mod outbox;
 pub mod search;
 pub mod tile_cache;
 
+use crate::storage::aoi_analysis::{AoiAnalysisCache, AoiAnalysisClient};
 use crate::storage::api::ApiSession;
 use crate::storage::auth::AuthClient;
 use crate::storage::config::ConfigStore;
 use crate::storage::db::SharedDb;
 use crate::storage::devices::{DeviceCacheStore, DevicesClient};
 use crate::storage::media::MediaStore;
+use crate::storage::nearby_cache::NearbyCacheStore;
 use crate::storage::outbox::{OutboxStore, OutboxWorker};
 use crate::storage::search::SearchClient;
 use crate::storage::tile_cache::TileCacheStore;
@@ -60,6 +64,9 @@ pub struct AppStore {
     tile_cache: TileCacheStore,
     outbox: OutboxStore,
     search: SearchClient,
+    nearby_cache: NearbyCacheStore,
+    aoi_analysis: AoiAnalysisClient,
+    aoi_cache: AoiAnalysisCache,
     worker: Mutex<Option<OutboxWorker>>,
     data_path: Option<PathBuf>,
 }
@@ -102,6 +109,9 @@ impl AppStore {
         let tile_cache = TileCacheStore::new(db.clone());
         let outbox = OutboxStore::new(db.clone());
         let search = SearchClient::new(api.clone());
+        let nearby_cache = NearbyCacheStore::new(db.clone());
+        let aoi_analysis = AoiAnalysisClient::new(api.clone());
+        let aoi_cache = AoiAnalysisCache::new(db.clone());
         let worker = if start_worker {
             Some(OutboxWorker::spawn(outbox.clone()))
         } else {
@@ -118,6 +128,9 @@ impl AppStore {
             tile_cache,
             outbox,
             search,
+            nearby_cache,
+            aoi_analysis,
+            aoi_cache,
             worker: Mutex::new(worker),
             data_path,
         })
@@ -159,6 +172,21 @@ impl AppStore {
 
     pub fn search(&self) -> &SearchClient {
         &self.search
+    }
+
+    /// AOI analysis (time series and snapshot layers) for the Map's AOI panel.
+    pub fn aoi_analysis(&self) -> &AoiAnalysisClient {
+        &self.aoi_analysis
+    }
+
+    /// Offline copy of opened AOI analyses.
+    pub fn aoi_cache(&self) -> &AoiAnalysisCache {
+        &self.aoi_cache
+    }
+
+    /// Offline copy of the Map's nearby resources.
+    pub fn nearby_cache(&self) -> &NearbyCacheStore {
+        &self.nearby_cache
     }
 
     /// Absolute path of the DB file on disk, if this is a persistent store.
