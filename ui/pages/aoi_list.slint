@@ -1,0 +1,114 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+export struct AoiListRow {
+    id: string,
+    name: string,
+    // Satellite imagery used; empty when unknown.
+    detail: string,
+}
+
+export struct AoiListData {
+    open: bool,
+    status: string,
+    rows: [AoiListRow],
+}
+
+// The Map's list of AOIs, with a name filter. Clicking one opens it.
+export component AoiList inherits Rectangle {
+    in property <AoiListData> data;
+    callback close();
+    callback filter(string);
+    callback select(string);
+
+    border-radius: 10px;
+    background: Theme.hud-panel-strong;
+    border-width: 1px;
+    border-color: Theme.hud-border;
+    clip: true;
+
+    // Keeps clicks and scrolling on the list from reaching the map.
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Areas of interest";
+                font-size: 16px;
+                color: Theme.hud-text;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: close_ta.has-hover ? Theme.hover-strong : transparent;
+                Text {
+                    text: "\u{2715}";
+                    color: Theme.hud-label;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                close_ta := TouchArea {
+                    clicked => { root.close(); }
+                }
+            }
+        }
+
+        LineEdit {
+            placeholder-text: "Filter by name";
+            edited(text) => { root.filter(text); }
+        }
+
+        Text {
+            text: root.data.status;
+            font-size: 11px;
+            color: Theme.hud-label;
+            wrap: word-wrap;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                for row in root.data.rows : Rectangle {
+                    height: 40px;
+                    border-radius: 6px;
+                    background: row_ta.has-hover ? Theme.hover-strong : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 14px;
+                        spacing: 8px;
+                        Text {
+                            text: row.name;
+                            font-size: 13px;
+                            color: Theme.hud-text;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: row.detail;
+                            font-size: 11px;
+                            color: Theme.hud-label;
+                            vertical-alignment: center;
+                        }
+                    }
+                    row_ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.select(row.id); }
+                    }
+                }
+            }
+        }
+    }
+}

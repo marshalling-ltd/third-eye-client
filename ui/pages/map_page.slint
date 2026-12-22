@@ -1,5 +1,7 @@
 import { VerticalBox } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
+import { AoiDrawData, AoiDrawTools, AoiForm, AoiFormData, AoiFormInput, DrawCorner } from "aoi_draw.slint";
+import { AoiList, AoiListData } from "aoi_list.slint";
 import { AoiPanel, AoiPanelData, AoiPanelMetrics } from "aoi_panel.slint";
 
 export struct MapTile {
@@ -23,6 +25,10 @@ export struct NearbyPin {
     // while its outline is small on screen, so it stays as visible as a fire
     // when zoomed out without covering its own image when zoomed in.
     show_icon: bool,
+    // Which nearby resource it is, for open_aoi.
+    index: int,
+    // How many fires the pin stands for; empty for a single resource.
+    count: string,
 }
 
 // An AOI boundary drawn as a translucent polygon. `commands` is an SVG path
@@ -48,6 +54,28 @@ export struct AoiShape {
 // native desktop UI/UX blueprint). Every property/callback below already
 // existed on `AppWindow`; `../app.slint` forwards them 1:1 into this
 // component, so no Rust-side changes were needed for this move.
+// Text button on the map, in the style of its cards.
+component MapButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: label.preferred-width + 32px;
+    border-radius: 10px;
+    background: ta.pressed ? #0a84ff55 : (ta.has-hover ? #0a84ff33 : Theme.hud-panel);
+    border-width: 1px;
+    border-color: Theme.hud-border;
+    label := Text {
+        text: root.text;
+        font-size: 12px;
+        color: Theme.hud-text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component MapPage inherits Rectangle {
     in property <[MapTile]> map_tiles;
     in-out property <length> map_pin_world_x: 0px;
@@ -82,11 +110,22 @@ export component MapPage inherits Rectangle {
     in property <string> nearby_status;
     // Side panel of the AOI opened by clicking it.
     in property <AoiPanelData> aoi_panel;
+    // List of AOIs, opened with the button under the GPS card.
+    in property <AoiListData> aoi_list;
+    // Drawing a new AOI (admins only).
+    in property <bool> aoi_can_draw;
+    in property <AoiDrawData> aoi_draw;
+    in property <AoiFormData> aoi_form;
+    // Corner under the pointer, -1 for none. The map must not pan then, or
+    // it would take over the drag.
+    property <int> hovered_corner: -1;
     // Index into nearby_pins whose detail card is open, or -1 for none.
     // Purely a UI concern (which pin is expanded), not synced to Rust.
     property <int> nearby_detail_index: -1;
+    // Label of the pin that was tapped.
+    property <string> nearby_detail_label;
     // Room the AOI panel takes on the right, so controls move out of its way.
-    property <length> panel_inset: root.aoi_panel.open ? AoiPanelMetrics.width + AoiPanelMetrics.gap : 0px;
+    property <length> panel_inset: root.aoi_panel.open || (root.aoi_draw.active && root.aoi_draw.closed) ? AoiPanelMetrics.width + AoiPanelMetrics.gap : 0px;
 
     callback map_flicked(length, length, length, length);
     callback map_zoom_in(length, length, length, length);
@@ -103,6 +142,22 @@ export component MapPage inherits Rectangle {
     callback aoi_select_snapshot(int);
     callback aoi_step(int);
     callback aoi_chart_clicked(float);
+    callback aoi_list_toggle();
+    callback aoi_list_filter(string);
+    callback aoi_list_select(string);
+    callback aoi_draw_start();
+    callback aoi_draw_leave();
+    callback aoi_draw_discard();
+    callback aoi_draw_set_rectangle(bool);
+    callback aoi_draw_undo();
+    callback aoi_draw_finish();
+    // Position in the map's local pixels.
+    callback aoi_draw_click(length, length);
+    callback aoi_draw_drag(int, length, length);
+    callback aoi_draw_drag_end();
+    callback aoi_draw_select_source(int);
+    callback aoi_draw_toggle_target(int);
+    callback aoi_draw_save(AoiFormInput);
     // Jumps to the GPS screen, fired by tapping the GPS status badge so
     // the GPS source can be configured from where its status is shown.
     callback navigate_nmea();
@@ -116,6 +171,8 @@ export component MapPage inherits Rectangle {
         background: Theme.map-canvas;
 
         map_fli := Flickable {
+            interactive: !(root.aoi_draw.active && root.hovered_corner >= 0
+                && root.hovered_corner < root.aoi_draw.corners.length);
             content-x <=> root.map_viewport_x;
             content-y <=> root.map_viewport_y;
             content-width: root.map_viewport_width;
@@ -208,14 +265,29 @@ export component MapPage inherits Rectangle {
                         : (pin.kind == 2 ? @image-url("../../assets/magnetograph_pin.png") : @image-url("../../assets/fire_pin.png"));
                     image-fit: contain;
                 }
+                if pin.count != "" : Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - 5px;
+                    width: count_text.preferred-width + 10px;
+                    height: 14px;
+                    border-radius: 7px;
+                    background: Theme.hud-panel-strong;
+                    count_text := Text {
+                        text: pin.count;
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: Theme.hud-text;
+                    }
+                }
 
                 TouchArea {
                     clicked => {
                         if pin.kind == 1 {
                             root.nearby_detail_index = -1;
-                            root.open_aoi(i);
+                            root.open_aoi(pin.index);
                         } else {
                             root.nearby_detail_index = root.nearby_detail_index == i ? -1 : i;
+                            root.nearby_detail_label = pin.label;
                         }
                     }
                 }
@@ -224,7 +296,9 @@ export component MapPage inherits Rectangle {
             // Detail card for the tapped nearby pin (mirrors tapping a
             // Device row on Profile to see its details), positioned just
             // above the pin it belongs to.
-            if root.nearby_detail_index >= 0 && root.nearby_detail_index < root.nearby_pins.length : Rectangle {
+            // Hidden once the pins are rebuilt and another one took its place.
+            if root.nearby_detail_index >= 0 && root.nearby_detail_index < root.nearby_pins.length
+                && root.nearby_pins[root.nearby_detail_index].label == root.nearby_detail_label : Rectangle {
                 width: 180px;
                 height: 58px;
                 x: root.nearby_pins[root.nearby_detail_index].x - self.width / 2;
@@ -329,10 +403,114 @@ export component MapPage inherits Rectangle {
                 }
             }
 
+            // The outline being drawn, above everything else on the map so
+            // that every click counts as drawing.
+            if root.aoi_draw.active : TouchArea {
+                x: -map_fli.content-x;
+                y: -map_fli.content-y;
+                width: map_canvas.width;
+                height: map_canvas.height;
+                mouse-cursor: root.aoi_draw.closed ? default : crosshair;
+                clicked => {
+                    draw_keys.focus();
+                    root.aoi_draw_click(self.x + self.mouse-x, self.y + self.mouse-y);
+                }
+            }
+            if root.aoi_draw.active : Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 0px;
+                height: 0px;
+                for corner[i] in root.aoi_draw.corners : Path {
+                    // The edge from this corner to the next one.
+                    property <DrawCorner> next: root.aoi_draw.corners[mod(i + 1, root.aoi_draw.corners.length)];
+                    visible: i + 1 < root.aoi_draw.corners.length || root.aoi_draw.closed;
+                    x: min(corner.x, next.x);
+                    y: min(corner.y, next.y);
+                    width: max(1px, abs(next.x - corner.x));
+                    height: max(1px, abs(next.y - corner.y));
+                    stroke: Theme.accent;
+                    stroke-width: 2px;
+                    viewbox-width: self.width / 1px;
+                    viewbox-height: self.height / 1px;
+                    MoveTo { x: (corner.x - min(corner.x, next.x)) / 1px; y: (corner.y - min(corner.y, next.y)) / 1px; }
+                    LineTo { x: (next.x - min(corner.x, next.x)) / 1px; y: (next.y - min(corner.y, next.y)) / 1px; }
+                }
+                for corner[i] in root.aoi_draw.corners : Rectangle {
+                    x: corner.x - 7px;
+                    y: corner.y - 7px;
+                    width: 14px;
+                    height: 14px;
+                    border-radius: 7px;
+                    border-width: 2px;
+                    border-color: Theme.accent;
+                    // The first corner closes the outline.
+                    background: i == 0 && root.aoi_draw.can_finish && !root.aoi_draw.closed ? Theme.accent : #ffffff;
+                    corner_ta := TouchArea {
+                        x: -4px;
+                        y: -4px;
+                        width: 22px;
+                        height: 22px;
+                        mouse-cursor: pointer;
+                        property <bool> dragged;
+                        changed has-hover => {
+                            if (self.has-hover) {
+                                root.hovered_corner = i;
+                            } else if (root.hovered_corner == i) {
+                                root.hovered_corner = -1;
+                            }
+                        }
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down) {
+                                self.dragged = false;
+                            } else if (event.kind == PointerEventKind.up && self.dragged) {
+                                root.aoi_draw_drag_end();
+                            }
+                        }
+                        moved => {
+                            if (self.dragged || abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px) {
+                                self.dragged = true;
+                                root.aoi_draw_drag(i, parent.x + self.x + self.mouse-x, parent.y + self.y + self.mouse-y);
+                            }
+                        }
+                        clicked => {
+                            draw_keys.focus();
+                            if (!self.dragged && i == 0) {
+                                root.aoi_draw_finish();
+                            }
+                        }
+                    }
+                }
+            }
+
             flicked => {
                 root.map_flicked(map_fli.content-x, map_fli.content-y, map_canvas.width, map_canvas.height);
             }
 
+        }
+
+        draw_keys := FocusScope {
+            width: 0px;
+            height: 0px;
+            enabled: root.aoi_draw.active;
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.aoi_draw_leave();
+                    return accept;
+                }
+                if (root.aoi_draw.closed) {
+                    return reject;
+                }
+                if (event.text == Key.Return) {
+                    root.aoi_draw_finish();
+                    return accept;
+                }
+                if (event.text == Key.Backspace) {
+                    root.aoi_draw_undo();
+                    return accept;
+                }
+                reject
+            }
         }
 
         // Pinch-to-zoom overlay: lets the user zoom with touchpad
@@ -566,6 +744,60 @@ export component MapPage inherits Rectangle {
                 + (root.tile_cache_size_text != "" ? " \u{00b7} offline tiles " + root.tile_cache_size_text : "");
             font-size: 10px;
             color: Theme.hud-label;
+        }
+
+        // AOI buttons – under the GPS card. The list and the drawing tools open
+        // in their place.
+        if !root.aoi_list.open && !root.aoi_draw.active : HorizontalLayout {
+            x: 10px;
+            y: 74px;
+            height: 32px;
+            spacing: 8px;
+            alignment: start;
+            MapButton {
+                text: "Areas of interest";
+                clicked => { root.aoi_list_toggle(); }
+            }
+            if root.aoi_can_draw : MapButton {
+                text: root.aoi_draw.has_draft ? "Continue drawing" : "Draw area";
+                clicked => { root.aoi_draw_start(); }
+            }
+        }
+        if root.aoi_draw.active && !root.aoi_draw.closed : AoiDrawTools {
+            x: 10px;
+            y: 74px;
+            width: min(260px, parent.width - 20px);
+            data: root.aoi_draw;
+            set_rectangle(on) => { root.aoi_draw_set_rectangle(on); }
+            undo => { root.aoi_draw_undo(); }
+            finish => { root.aoi_draw_finish(); }
+            leave => { root.aoi_draw_leave(); }
+            discard => { root.aoi_draw_discard(); }
+        }
+        if root.aoi_draw.active && root.aoi_draw.closed : AoiForm {
+            x: parent.width - self.width - AoiPanelMetrics.gap;
+            y: 66px;
+            width: min(AoiPanelMetrics.width, parent.width - 2 * AoiPanelMetrics.gap);
+            height: parent.height - self.y - AoiPanelMetrics.gap;
+            data: root.aoi_form;
+            message: root.aoi_draw.message;
+            select_source(i) => { root.aoi_draw_select_source(i); }
+            toggle_target(i) => { root.aoi_draw_toggle_target(i); }
+            save(input) => { root.aoi_draw_save(input); }
+            edit_outline => { root.aoi_draw_undo(); }
+            leave => { root.aoi_draw_leave(); }
+            discard => { root.aoi_draw_discard(); }
+        }
+        if root.aoi_list.open : AoiList {
+            x: 10px;
+            y: 74px;
+            width: min(300px, parent.width - 20px);
+            // Down to the nearby status above the scale bar.
+            height: max(160px, parent.height - self.y - 92px);
+            data: root.aoi_list;
+            close => { root.aoi_list_toggle(); }
+            filter(text) => { root.aoi_list_filter(text); }
+            select(id) => { root.aoi_list_select(id); }
         }
 
         if root.aoi_panel.open : AoiPanel {

@@ -34,11 +34,13 @@ The live camera from the ROV fills the window.
 The map shows where you are, using a GPS at the surface. Until there is a position, and while you are signed in, it opens on your own areas and points of interest instead, so you start where your work is. Once you move the map yourself it stays where you put it.
 
 - **Top left**: the GPS source and how old the last fix is. Click it to open **Settings → GPS**.
+- **Areas of interest**, below it: the list of your areas. Type to filter by name; click one to move the map there and open its panel. The server lets only admins list all their areas, so other users see the ones the map has found so far. The list is saved, so it also opens offline and then says how old it is.
+- **Draw area**, beside it (admins only): draws a new area of interest, see [below](#drawing-an-area-of-interest).
 - **Marker**: your position, with its coordinates underneath.
 - **Bottom right**: zoom in, zoom out, and centre on your position. The corner also shows how much map is saved for offline use.
 - **Bottom left**: the scale, and above it what was found around the area you are looking at.
 
-While you are signed in, the map also shows what the third-eye server knows about the area in view: areas of interest (with their latest satellite image), points of interest, Magnetograph analyses, and active fires detected by satellite in the last 24 hours (NASA FIRMS). A search runs shortly after you stop panning or zooming, and again every minute. Fires are shown for up to 2,000 km around the centre of the view and at most 5,000 at a time, newest first. When an area has more, the label says so: zoom in to see them all. Results are saved, so they also show offline; see [Working offline](../explanation/offline-and-storage.md).
+While you are signed in, the map also shows what the third-eye server knows about the area in view: areas of interest (with their latest satellite image), points of interest, Magnetograph analyses, and active fires detected by satellite in the last 24 hours (NASA FIRMS). A search runs shortly after you stop panning or zooming, and again every minute. Fires are shown for up to 2,000 km around the centre of the view and at most 5,000 at a time, newest first. When an area has more, the label says so: zoom in to see them all. Fires close together on the screen share one flame with their number; tap it for the time of the newest, or zoom in to split it up. The count is of satellite detections: one large fire, or one seen by several satellites, counts more than once. Results are saved, so they also show offline; see [Working offline](../explanation/offline-and-storage.md).
 
 Zoomed out, an area of interest is marked with a red badge, like the fire and Magnetograph icons. Closer in, its outline and image take over. Click an area of interest to open its panel on the right; the map zooms to show the whole area beside the panel:
 
@@ -47,6 +49,15 @@ Zoomed out, an area of interest is marked with a red badge, like the fire and Ma
 - The charts show each value's average over the area for every snapshot. Snapshots are placed by their date, so gaps between passes show as gaps. Each chart's height follows the layer's colour legend, so a high point means the same as a warm colour on the map. POLLUTION is shown as its classes P1 to P5, one band each. The other charts are marked with the legend's ticks (for example 0, 2, 4, 6, 8, 12) at equal steps, as on the legend. Click a chart to jump to the snapshot at that date; the dot marks the one shown.
 
 Once an area is opened, all its snapshots are downloaded in the background and saved, so it can be browsed offline later. Close the panel with **✕**.
+
+### Drawing an area of interest
+
+1. Click **Draw area**. Choose **Corners** to place the corners one by one, or **Rectangle** to click two opposite corners. You can still drag and zoom the map. **Undo** or Backspace removes the last corner.
+2. Click the first corner, press Enter or click **Finish** to close the outline. Drag a corner to move it. An outline may not cross itself.
+3. Fill in the form: name, satellite source, imagery, which analyses to run (Sentinel-2 only), storage, how often to look for new images, and from which date. The sources and storages are the ones set up on the web.
+4. **Save** creates the area on the server and opens it. Its outline can't be changed afterwards.
+
+**Close** or Esc leaves drawing and keeps the outline on this computer; **Continue drawing** picks it up again, also after a restart. That way you can draw offline and save once you are back online. **Discard** and signing out delete it.
 
 How the position gets there is explained in [How position gets onto the map](../explanation/gps-and-position.md), and offline maps in [Working offline](../explanation/offline-and-storage.md).
 

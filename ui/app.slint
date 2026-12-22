@@ -2,6 +2,8 @@ import { Button, CheckBox, ComboBox, HorizontalBox, LineEdit, Palette, ScrollVie
 import { Theme } from "theme.slint";
 import { FormField, TextField } from "components/form.slint";
 import { MapTile, MapPage, NearbyPin, AoiShape } from "pages/map_page.slint";
+import { AoiListData, AoiListRow } from "pages/aoi_list.slint";
+import { AoiDrawData, AoiFormData, AoiFormInput, AoiTargetRow, DrawCorner } from "pages/aoi_draw.slint";
 import { AoiPanelData, AoiChart, AoiSnapshotRow, AoiTick } from "pages/aoi_panel.slint";
 import { StreamPage } from "pages/stream_page.slint";
 import { GpsPage } from "pages/gps_page.slint";
@@ -195,6 +197,10 @@ export component AppWindow inherits Window {
     // Nearby AOI/POI/Magnetograph/fire search status, shown on the map.
     in property <string> nearby_status;
     in property <AoiPanelData> aoi_panel;
+    in property <AoiListData> aoi_list;
+    in property <bool> aoi_can_draw;
+    in property <AoiDrawData> aoi_draw;
+    in property <AoiFormData> aoi_form;
     in-out property <string> corelocation_debug;
     in-out property <string> lat_lon_text;
     in-out property <string> zoom_text;
@@ -313,6 +319,22 @@ export component AppWindow inherits Window {
     callback aoi_select_snapshot(int);
     callback aoi_step(int);
     callback aoi_chart_clicked(float);
+    callback aoi_list_toggle();
+    callback aoi_list_filter(string);
+    callback aoi_list_select(string);
+    callback aoi_draw_start();
+    callback aoi_draw_leave();
+    callback aoi_draw_discard();
+    callback aoi_draw_set_rectangle(bool);
+    callback aoi_draw_undo();
+    callback aoi_draw_finish();
+    // Position in the map's local pixels.
+    callback aoi_draw_click(length, length);
+    callback aoi_draw_drag(int, length, length);
+    callback aoi_draw_drag_end();
+    callback aoi_draw_select_source(int);
+    callback aoi_draw_toggle_target(int);
+    callback aoi_draw_save(AoiFormInput);
 
     callback start_stream();
     callback stop_stream();
@@ -553,6 +575,10 @@ export component AppWindow inherits Window {
                 aoi_shapes: root.aoi_shapes;
                 nearby_status: root.nearby_status;
                 aoi_panel: root.aoi_panel;
+                aoi_list: root.aoi_list;
+                aoi_can_draw: root.aoi_can_draw;
+                aoi_draw: root.aoi_draw;
+                aoi_form: root.aoi_form;
                 map_pin_world_x: root.map_pin_world_x;
                 map_pin_world_y: root.map_pin_world_y;
                 map_has_pin: root.map_has_pin;
@@ -584,6 +610,21 @@ export component AppWindow inherits Window {
                 aoi_select_snapshot(i) => { root.aoi_select_snapshot(i); }
                 aoi_step(d) => { root.aoi_step(d); }
                 aoi_chart_clicked(f) => { root.aoi_chart_clicked(f); }
+                aoi_list_toggle => { root.aoi_list_toggle(); }
+                aoi_list_filter(text) => { root.aoi_list_filter(text); }
+                aoi_list_select(id) => { root.aoi_list_select(id); }
+                aoi_draw_start => { root.aoi_draw_start(); }
+                aoi_draw_leave => { root.aoi_draw_leave(); }
+                aoi_draw_discard => { root.aoi_draw_discard(); }
+                aoi_draw_set_rectangle(on) => { root.aoi_draw_set_rectangle(on); }
+                aoi_draw_undo => { root.aoi_draw_undo(); }
+                aoi_draw_finish => { root.aoi_draw_finish(); }
+                aoi_draw_click(x, y) => { root.aoi_draw_click(x, y); }
+                aoi_draw_drag(i, x, y) => { root.aoi_draw_drag(i, x, y); }
+                aoi_draw_drag_end => { root.aoi_draw_drag_end(); }
+                aoi_draw_select_source(i) => { root.aoi_draw_select_source(i); }
+                aoi_draw_toggle_target(i) => { root.aoi_draw_toggle_target(i); }
+                aoi_draw_save(input) => { root.aoi_draw_save(input); }
                 navigate_nmea => { root.open_settings_section(Sections.gps); }
             }
         }

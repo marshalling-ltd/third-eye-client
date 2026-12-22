@@ -17,6 +17,8 @@ use anyhow::{Context, Result};
 use directories::ProjectDirs;
 
 pub mod aoi_analysis;
+pub mod aoi_create;
+pub mod aoi_list;
 pub mod api;
 pub mod auth;
 pub mod config;
@@ -29,6 +31,8 @@ pub mod search;
 pub mod tile_cache;
 
 use crate::storage::aoi_analysis::{AoiAnalysisCache, AoiAnalysisClient};
+use crate::storage::aoi_create::AoiCreateClient;
+use crate::storage::aoi_list::{AoiListCache, AoiListClient};
 use crate::storage::api::ApiSession;
 use crate::storage::auth::AuthClient;
 use crate::storage::config::ConfigStore;
@@ -67,6 +71,9 @@ pub struct AppStore {
     nearby_cache: NearbyCacheStore,
     aoi_analysis: AoiAnalysisClient,
     aoi_cache: AoiAnalysisCache,
+    aoi_list: AoiListClient,
+    aoi_create: AoiCreateClient,
+    aoi_list_cache: AoiListCache,
     worker: Mutex<Option<OutboxWorker>>,
     data_path: Option<PathBuf>,
 }
@@ -112,6 +119,9 @@ impl AppStore {
         let nearby_cache = NearbyCacheStore::new(db.clone());
         let aoi_analysis = AoiAnalysisClient::new(api.clone());
         let aoi_cache = AoiAnalysisCache::new(db.clone());
+        let aoi_list = AoiListClient::new(api.clone());
+        let aoi_create = AoiCreateClient::new(api.clone());
+        let aoi_list_cache = AoiListCache::new(db.clone());
         let worker = if start_worker {
             Some(OutboxWorker::spawn(outbox.clone()))
         } else {
@@ -131,6 +141,9 @@ impl AppStore {
             nearby_cache,
             aoi_analysis,
             aoi_cache,
+            aoi_list,
+            aoi_create,
+            aoi_list_cache,
             worker: Mutex::new(worker),
             data_path,
         })
@@ -182,6 +195,21 @@ impl AppStore {
     /// Offline copy of opened AOI analyses.
     pub fn aoi_cache(&self) -> &AoiAnalysisCache {
         &self.aoi_cache
+    }
+
+    /// Lists the signed-in admin's AOIs.
+    pub fn aoi_list(&self) -> &AoiListClient {
+        &self.aoi_list
+    }
+
+    /// Creates AOIs drawn on the Map.
+    pub fn aoi_create(&self) -> &AoiCreateClient {
+        &self.aoi_create
+    }
+
+    /// Offline copy of the AOI list.
+    pub fn aoi_list_cache(&self) -> &AoiListCache {
+        &self.aoi_list_cache
     }
 
     /// Offline copy of the Map's nearby resources.

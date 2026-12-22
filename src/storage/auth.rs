@@ -327,13 +327,15 @@ fn now_ms() -> i64 {
 /// use this for scheduling proactive refresh.
 #[must_use]
 pub fn decode_jwt_exp_ms(token: &str) -> Option<i64> {
-    let mut parts = token.split('.');
-    let _header = parts.next()?;
-    let payload_b64 = parts.next()?;
-    let payload_bytes = b64_url_decode(payload_b64)?;
-    let payload: serde_json::Value = serde_json::from_slice(&payload_bytes).ok()?;
-    let exp_seconds = payload.get("exp")?.as_i64()?;
+    let exp_seconds = decode_jwt_claims(token)?.get("exp")?.as_i64()?;
     Some(exp_seconds.saturating_mul(1000))
+}
+
+/// The claims of a JWT, without verifying the signature: only good for
+/// deciding what to show, never for granting access.
+pub(crate) fn decode_jwt_claims(token: &str) -> Option<serde_json::Value> {
+    let payload_b64 = token.split('.').nth(1)?;
+    serde_json::from_slice(&b64_url_decode(payload_b64)?).ok()
 }
 
 fn b64_url_decode(input: &str) -> Option<Vec<u8>> {

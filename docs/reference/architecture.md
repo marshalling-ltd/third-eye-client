@@ -110,10 +110,11 @@ The `rest_outbox` table and its retry worker are in place for writes that must s
 
 | Table | Contents |
 |---|---|
-| `settings` | Configuration key/value pairs |
+| `settings` | Configuration key/value pairs, and the unfinished outline of an AOI being drawn |
 | `auth_session`, `http_cookies` | Signed-in user and the persistent cookie jar |
 | `devices_cache` | Last known devices, for offline use |
 | `aoi_overview_cache`, `aoi_snapshot_cache`, `aoi_snapshot_layer_cache` | Opened AOIs: time series, and each snapshot's visibility and per-target PNG layers; cleared on sign-out |
+| `aoi_list_cache` | The admin's AOIs as last listed, for the Map's AOI list; cleared on sign-out |
 | `nearby_cache` | Last AOIs/POIs/Magnetograph analyses/fires the Map found (with AOI images), by area; cleared on sign-out |
 | `media_sync`, `capture_metadata` | Mirror of the ROV file list, download state, per-capture telemetry |
 | `map_tile_cache` | OSM tiles as PNG blobs, evicted least-recently-used |

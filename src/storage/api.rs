@@ -36,7 +36,7 @@ use reqwest::Url;
 use third_eye_openapi::apis::Error as GeneratedApiError;
 use third_eye_openapi::apis::configuration as generated_configuration;
 
-use super::auth::{AuthClient, AuthError};
+use super::auth::{AuthClient, AuthError, decode_jwt_claims};
 
 /// Refresh an access token this long before its recorded expiry, so a call
 /// that takes a moment to reach the server doesn't race the deadline.
@@ -142,6 +142,19 @@ fn is_auth_rejection(status: StatusCode) -> bool {
     status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN
 }
 
+/// Whether a failed refresh means the refresh token is no longer good. The
+/// server also answers 400 `RedisGetValue` for a token it has forgotten (used
+/// already, or expired), and 403 `RedisConnectionError` when its own token
+/// store is down, which says nothing about the token.
+fn refresh_ends_session(status: StatusCode, body: &str) -> bool {
+    let body = serde_json::from_str::<serde_json::Value>(body).unwrap_or_default();
+    match body.get("code").and_then(serde_json::Value::as_str) {
+        Some("RedisConnectionError") => false,
+        Some("RedisGetValue") if status == StatusCode::BAD_REQUEST => true,
+        _ => is_auth_rejection(status),
+    }
+}
+
 /// The part of an error response worth showing: the server's own `message` when
 /// the body is JSON, nothing for an HTML page (e.g. a proxy's 502 during a
 /// deployment), otherwise the start of the body.
@@ -197,6 +210,24 @@ impl ApiSession {
             .ok()
             .flatten()
             .is_some_and(|session| !session.access_token.trim().is_empty())
+    }
+
+    /// Whether the signed-in user is an admin, so the UI can offer what the
+    /// server allows only admins (it still checks). Works offline.
+    pub fn is_admin(&self) -> bool {
+        self.claim("role").as_deref() == Some("Admin")
+    }
+
+    /// Server id of the signed-in user.
+    pub(crate) fn user_id(&self) -> Option<String> {
+        self.claim("sub")
+    }
+
+    /// A text claim of the current access token.
+    fn claim(&self, name: &str) -> Option<String> {
+        let session = self.auth.current_session().ok().flatten()?;
+        let claims = decode_jwt_claims(&session.access_token)?;
+        Some(claims.get(name)?.as_str()?.to_owned())
     }
 
     /// Returns an access token that is as fresh as we can make it, refreshing
@@ -270,7 +301,9 @@ impl ApiSession {
                 self.record_refresh();
                 Ok(token)
             }
-            Err(AuthError::Server { status, message }) if is_auth_rejection(status) => {
+            Err(AuthError::Server { status, message })
+                if refresh_ends_session(status, &message) =>
+            {
                 eprintln!(
                     "third-eye-client: refresh token rejected (HTTP {status}): {message}. Signing out locally."
                 );
@@ -835,6 +868,27 @@ mod tests {
         assert!(store.api().has_session());
         accepted.assert();
         replayed.assert();
+    }
+
+    #[test]
+    fn a_forgotten_refresh_token_ends_the_session_but_a_server_fault_does_not() {
+        for (status, code, ends) in [
+            (400, "RedisGetValue", true),
+            (400, "FormValidationError", false),
+            (403, "InvalidToken", true),
+            (403, "RedisConnectionError", false),
+        ] {
+            let mut server = mockito::Server::new();
+            let store = signed_in(&mut server, &make_jwt(1));
+            server
+                .mock("POST", "/api/v1/account/refresh-access-token")
+                .with_status(status)
+                .with_body(serde_json::json!({"code": code, "message": "m"}).to_string())
+                .create();
+            let error = store.api().access_token(&server.url()).unwrap_err();
+            assert_eq!(error.ends_session(), ends, "{status} {code}");
+            assert_eq!(store.api().has_session(), !ends, "{status} {code}");
+        }
     }
 
     #[test]

@@ -399,7 +399,7 @@ fn geometry_centroid(area: &Value) -> Option<(f64, f64)> {
 /// First polygon ring found in a GeoJSON-style geometry (arbitrarily nested,
 /// possibly string-encoded), as `(lat, lon)` vertices. A ring is an array of at
 /// least three `[lon, lat]` pairs.
-fn first_ring(value: &Value) -> Option<Vec<(f64, f64)>> {
+pub(crate) fn first_ring(value: &Value) -> Option<Vec<(f64, f64)>> {
     match value {
         Value::Array(items) => {
             let pairs: Option<Vec<(f64, f64)>> = items

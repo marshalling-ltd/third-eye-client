@@ -32,6 +32,8 @@ pub mod keys {
     pub const ROV_HTTP_REQUEST_TIMEOUT_MS: &str = "client.rov_http_request_timeout_ms";
     /// Appearance: "light" or "dark" (unset means dark).
     pub const THEME: &str = "client.theme";
+    /// Outline being drawn on the Map (JSON), until it is saved or discarded.
+    pub const AOI_DRAFT: &str = "client.aoi_draft";
 }
 
 /// Persisted configuration accessor.

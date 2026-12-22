@@ -21,6 +21,7 @@ const MIGRATION_V5: &str = include_str!("migrations/005_devices_pending_update.s
 const MIGRATION_V6: &str = include_str!("migrations/006_nearby_cache.sql");
 const MIGRATION_V7: &str = include_str!("migrations/007_aoi_analysis_cache.sql");
 const MIGRATION_V8: &str = include_str!("migrations/008_nearby_fire_observed_at.sql");
+const MIGRATION_V9: &str = include_str!("migrations/009_aoi_list_cache.sql");
 
 /// Shared, thread-safe `SQLite` handle. Every storage submodule takes one of
 /// these by `Arc::clone`.
@@ -83,6 +84,7 @@ fn apply_migrations(connection: &mut Connection) -> Result<()> {
         M::up(MIGRATION_V6),
         M::up(MIGRATION_V7),
         M::up(MIGRATION_V8),
+        M::up(MIGRATION_V9),
     ]);
     migrations
         .to_latest(connection)

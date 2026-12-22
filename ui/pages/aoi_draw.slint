@@ -1,0 +1,264 @@
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// A corner of the outline being drawn, in the map's local pixels.
+export struct DrawCorner {
+    x: length,
+    y: length,
+}
+
+export struct AoiDrawData {
+    active: bool,
+    // Outline finished: the form is open.
+    closed: bool,
+    rectangle: bool,
+    // An outline was started, now or earlier.
+    has_draft: bool,
+    can_finish: bool,
+    hint: string,
+    // What is wrong, if anything.
+    message: string,
+    corners: [DrawCorner],
+}
+
+export struct AoiTargetRow {
+    name: string,
+    checked: bool,
+}
+
+export struct AoiFormData {
+    area: string,
+    loading: bool,
+    // Sources and storages are known.
+    ready: bool,
+    saving: bool,
+    sources: [string],
+    storages: [string],
+    collections: [string],
+    schedules: [string],
+    targets: [AoiTargetRow],
+    // YYYY-MM-DD.
+    today: string,
+}
+
+// What the user filled in; choices are indexes into AoiFormData's lists.
+export struct AoiFormInput {
+    name: string,
+    images_from: string,
+    schedule: int,
+    storage: int,
+    collection: int,
+}
+
+// Tools shown while placing corners.
+export component AoiDrawTools inherits Rectangle {
+    in property <AoiDrawData> data;
+    callback set_rectangle(bool);
+    callback undo();
+    callback finish();
+    callback leave();
+    callback discard();
+
+    border-radius: 10px;
+    background: Theme.hud-panel-strong;
+    border-width: 1px;
+    border-color: Theme.hud-border;
+    height: layout.preferred-height;
+
+    // Keeps clicks beside the buttons from placing a corner.
+    TouchArea { }
+
+    layout := VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Text {
+            text: "New area of interest";
+            font-size: 16px;
+            color: Theme.hud-text;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: "Corners";
+                primary: !root.data.rectangle;
+                clicked => { root.set_rectangle(false); }
+            }
+            Button {
+                text: "Rectangle";
+                primary: root.data.rectangle;
+                clicked => { root.set_rectangle(true); }
+            }
+        }
+        Text {
+            text: root.data.hint + " Drag the map to move it.";
+            font-size: 11px;
+            color: Theme.hud-label;
+            wrap: word-wrap;
+        }
+        if root.data.message != "" : Text {
+            text: root.data.message;
+            font-size: 11px;
+            color: Theme.hud-warn;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: "Undo";
+                enabled: root.data.has_draft;
+                clicked => { root.undo(); }
+            }
+            Button {
+                text: "Finish";
+                enabled: root.data.can_finish;
+                clicked => { root.finish(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: "Discard";
+                clicked => { root.discard(); }
+            }
+            Button {
+                text: "Close";
+                clicked => { root.leave(); }
+            }
+        }
+    }
+}
+
+component Label inherits Text {
+    font-size: 11px;
+    color: Theme.hud-label;
+}
+
+// The rest of a new AOI, once its outline is finished.
+export component AoiForm inherits Rectangle {
+    in property <AoiFormData> data;
+    in property <string> message;
+    callback select_source(int);
+    callback toggle_target(int);
+    callback save(AoiFormInput);
+    callback edit_outline();
+    callback leave();
+    callback discard();
+
+    border-radius: 10px;
+    background: Theme.hud-panel-strong;
+    border-width: 1px;
+    border-color: Theme.hud-border;
+    clip: true;
+
+    // Keeps clicks and scrolling on the form from reaching the map.
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+
+        Text {
+            text: "New area of interest";
+            font-size: 20px;
+            color: Theme.hud-text;
+        }
+        Text {
+            text: root.data.area + ". Drag a corner to adjust it. The outline can't be changed after saving.";
+            font-size: 11px;
+            color: Theme.hud-label;
+            wrap: word-wrap;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                spacing: 6px;
+                padding-right: 14px;
+
+                Label { text: "Name"; }
+                name := LineEdit { placeholder-text: "Bay of Kotor"; }
+
+                Label { text: "Satellite source"; }
+                source := ComboBox {
+                    model: root.data.sources;
+                    enabled: root.data.ready;
+                    selected => {
+                        collection.current-index = 0;
+                        root.select_source(self.current-index);
+                    }
+                }
+
+                Label { text: "Imagery"; }
+                collection := ComboBox {
+                    model: root.data.collections;
+                    enabled: root.data.ready;
+                }
+
+                if collection.current-value == "Sentinel-2" : VerticalLayout {
+                    spacing: 6px;
+                    Label { text: "Analyses"; }
+                    for target[i] in root.data.targets : CheckBox {
+                        text: target.name;
+                        checked: target.checked;
+                        toggled => { root.toggle_target(i); }
+                    }
+                }
+
+                Label { text: "Storage"; }
+                storage := ComboBox {
+                    model: root.data.storages;
+                    enabled: root.data.ready;
+                }
+
+                Label { text: "Look for new images"; }
+                schedule := ComboBox { model: root.data.schedules; }
+
+                Label { text: "Images from (YYYY-MM-DD)"; }
+                images_from := LineEdit {
+                    init => { self.text = root.data.today; }
+                }
+            }
+        }
+
+        if root.message != "" || root.data.loading : Text {
+            text: root.message != "" ? root.message : "Loading your satellite sources...";
+            font-size: 11px;
+            color: root.message != "" ? Theme.hud-warn : Theme.hud-label;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: root.data.saving ? "Saving..." : (root.data.ready || root.data.loading ? "Save" : "Try again");
+                primary: true;
+                enabled: !root.data.saving && !root.data.loading;
+                clicked => {
+                    root.save({
+                        name: name.text,
+                        images_from: images_from.text,
+                        schedule: schedule.current-index,
+                        storage: storage.current-index,
+                        collection: collection.current-index,
+                    });
+                }
+            }
+            Button {
+                text: "Back";
+                enabled: !root.data.saving;
+                clicked => { root.edit_outline(); }
+            }
+            Button {
+                text: "Discard";
+                enabled: !root.data.saving;
+                clicked => { root.discard(); }
+            }
+            Button {
+                text: "Close";
+                clicked => { root.leave(); }
+            }
+        }
+    }
+}

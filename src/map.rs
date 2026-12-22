@@ -230,6 +230,17 @@ impl MapTilesState {
         self.world_to_view(x, y)
     }
 
+    /// Inverse of [`Self::lat_lon_to_view_px`]; a point beyond the edge of the
+    /// world lands on the edge.
+    pub fn view_px_to_lat_lon(&self, x: f32, y: f32, zoom_level: u32) -> (f64, f64) {
+        let world_size = Self::world_size_px(zoom_level);
+        world_px_to_lat_lon(
+            (f64::from(x) + self.origin_x).clamp(0.0, world_size),
+            (f64::from(y) + self.origin_y).clamp(0.0, world_size),
+            zoom_level,
+        )
+    }
+
     /// Size of the visible map area, in pixels.
     pub fn visible_size(&self) -> (f64, f64) {
         (self.visible_width, self.visible_height)
@@ -1864,6 +1875,15 @@ mod tests {
         state.set_disk_cache(None, 1234);
         assert!(state.disk_cache.is_none());
         assert_eq!(state.disk_cache_max_bytes, 1234);
+    }
+
+    #[test]
+    fn view_px_to_lat_lon_inverts_the_projection() {
+        let mut tiles = MapTilesState::new();
+        tiles.center_on_location(42.9, 17.1, 18);
+        let (x, y) = tiles.lat_lon_to_view_px(42.901, 17.102, 18);
+        let (lat, lon) = tiles.view_px_to_lat_lon(x, y, 18);
+        assert!((lat - 42.901).abs() < 1e-6 && (lon - 17.102).abs() < 1e-6);
     }
 
     #[test]

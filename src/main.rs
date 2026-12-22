@@ -18,7 +18,10 @@
     clippy::unreadable_literal
 )]
 
+mod aoi_draw;
+mod aoi_list;
 mod aoi_panel;
+mod fire_groups;
 mod map;
 
 use std::cell::RefCell;
@@ -33,6 +36,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::fire_groups::{PlacedFire, group_fires, short_count};
 use anyhow::{Context, Result};
 use map::{
     DEFAULT_OSM_TILE_USER_AGENT, DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM, MapState, MapTilesState,
@@ -49,6 +53,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use third_eye_client::camera::{
     CameraApiClient, CameraTimeouts, MediaInfo, MediaScene, PhotoFormat,
 };
+use third_eye_client::formatting::format_ms_minutes_in;
 use third_eye_client::formatting::{
     build_media_download_url, format_bytes, format_epoch_ms_datetime, format_lat_lon_hemisphere,
     format_relative_age, is_image_name, is_video_name, parse_stale_timeout_ms,
@@ -69,6 +74,7 @@ use third_eye_client::rov_status::{
 };
 use third_eye_client::rtsp_forwarder::{RtspForwarder, http_host_header, start_url_forwarder};
 use third_eye_client::storage::AppStore;
+use third_eye_client::storage::aoi_list::AoiListItem;
 use third_eye_client::storage::api::ApiError;
 use third_eye_client::storage::config::{ClientConfig, ClientConfigDefaults, keys as config_keys};
 use third_eye_client::storage::devices::DeviceSummary;
@@ -333,6 +339,8 @@ struct AuthUiState {
     status_text: String,
     signed_in_as: String,
     is_signed_in: bool,
+    /// Admins can draw AOIs. Only meaningful while signed in.
+    is_admin: bool,
 }
 
 /// View-model backing the Media screen. Lives in `ThirdEyeState`.
@@ -819,6 +827,10 @@ struct ThirdEyeState {
     nearby: NearbyResourcesState,
     /// The AOI opened on the Map (side panel), if any.
     aoi: Option<aoi_panel::OpenAoi>,
+    /// The Map's list of AOIs.
+    aoi_list: aoi_list::AoiListState,
+    /// A new AOI being drawn on the Map.
+    aoi_draw: aoi_draw::AoiDraw,
     /// Background refresh-cookie keepalive, so an idle-but-signed-in app keeps
     /// a usable session indefinitely.
     session_keepalive: SessionKeepaliveState,
@@ -871,6 +883,7 @@ impl ThirdEyeState {
         match store.auth().current_session() {
             Ok(Some(session)) => {
                 auth.is_signed_in = true;
+                auth.is_admin = store.api().is_admin();
                 auth.signed_in_as = session.email.unwrap_or_default();
                 auth.email.clone_from(&auth.signed_in_as);
                 auth.status_text = "Signed in. Session restored from storage.".to_string();
@@ -959,6 +972,8 @@ impl ThirdEyeState {
             update: UpdateUiState::new(),
             nearby: NearbyResourcesState::new(),
             aoi: None,
+            aoi_list: aoi_list::AoiListState::new(),
+            aoi_draw: aoi_draw::AoiDraw::new(store),
             session_keepalive: SessionKeepaliveState::new(),
             #[cfg(not(target_os = "macos"))]
             startup_location_rx: None,
@@ -1278,6 +1293,7 @@ fn apply_state_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
     ui.set_auth_status_text(state.auth.status_text.clone().into());
     ui.set_auth_signed_in_as(state.auth.signed_in_as.clone().into());
     ui.set_auth_is_signed_in(state.auth.is_signed_in);
+    ui.set_aoi_can_draw(state.auth.is_signed_in && state.auth.is_admin);
     ui.set_auth_avatar_text(auth_avatar_text(&state.auth).into());
     ui.set_attached_metadata_text(state.attached_metadata_text.clone().into());
     ui.set_running_build_info(state.running_build_info.clone().into());
@@ -2451,6 +2467,269 @@ fn focus_map_beside_panel(state: &mut ThirdEyeState, points: &[(f64, f64)]) {
     state.suppress_next_map_flick = true;
 }
 
+/// Shows an AOI on the map with its panel beside it.
+fn open_aoi(
+    state: &mut ThirdEyeState,
+    store: &AppStore,
+    id: &str,
+    name: &str,
+    points: &[(f64, f64)],
+) {
+    focus_map_beside_panel(state, points);
+    if state.aoi.as_ref().is_none_or(|aoi| aoi.aoi_id != id) {
+        state.aoi = Some(aoi_panel::OpenAoi::open(
+            id,
+            name,
+            state.config.server_base_url.trim().to_owned(),
+            store.aoi_analysis().clone(),
+            store.aoi_cache().clone(),
+        ));
+    }
+}
+
+/// Adds an AOI picked from the list to the map if no search has found it yet,
+/// so its outline shows at once and offline. The next search there replaces it.
+fn ensure_aoi_on_map(nearby: &mut NearbyResourcesState, aoi: &AoiListItem) {
+    let known = nearby
+        .items
+        .iter()
+        .any(|item| item.kind == NearbyKind::Aoi && item.id == aoi.id);
+    if known || aoi.outline.is_empty() {
+        return;
+    }
+    let count = aoi.outline.len() as f64;
+    let (lat, lon) = aoi
+        .outline
+        .iter()
+        .fold((0.0, 0.0), |sum, p| (sum.0 + p.0, sum.1 + p.1));
+    nearby.items.push(NearbyResource {
+        id: aoi.id.clone(),
+        kind: NearbyKind::Aoi,
+        name: aoi.name.clone(),
+        lat: lat / count,
+        lon: lon / count,
+        outline: aoi.outline.clone(),
+        rgb_image: None,
+        observed_at_ms: None,
+    });
+    nearby.items_version += 1;
+}
+
+/// Wires the Map's AOI list: opening and closing it, the name filter, and
+/// picking an AOI.
+fn register_aoi_list_callbacks(
+    ui: &AppWindow,
+    state: &Rc<RefCell<ThirdEyeState>>,
+    store: &Rc<AppStore>,
+) {
+    let (ui_weak, state_rc, store_rc) = (ui.as_weak(), Rc::clone(state), Rc::clone(store));
+    ui.on_aoi_list_toggle(move || {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = state_rc.try_borrow_mut() else {
+            return;
+        };
+        if state.aoi_list.is_open() {
+            state.aoi_list.close();
+        } else {
+            let server_base = state.config.server_base_url.trim().to_owned();
+            state.aoi_list.open(&store_rc, server_base);
+        }
+        apply_aoi_list_to_ui(&ui, &state);
+    });
+
+    let (ui_weak, state_rc) = (ui.as_weak(), Rc::clone(state));
+    ui.on_aoi_list_filter(move |query| {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = state_rc.try_borrow_mut() else {
+            return;
+        };
+        state.aoi_list.set_query(query.into());
+        apply_aoi_list_to_ui(&ui, &state);
+    });
+
+    let (ui_weak, state_rc, store_rc) = (ui.as_weak(), Rc::clone(state), Rc::clone(store));
+    ui.on_aoi_list_select(move |id| {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = state_rc.try_borrow_mut() else {
+            return;
+        };
+        let Some(aoi) = state.aoi_list.find(&id, &state.nearby.items) else {
+            return;
+        };
+        ensure_aoi_on_map(&mut state.nearby, &aoi);
+        open_aoi(&mut state, &store_rc, &aoi.id, &aoi.name, &aoi.outline);
+        // Out of the way: the map is fitted to the space beside the panel.
+        state.aoi_list.close();
+        apply_aoi_list_to_ui(&ui, &state);
+        apply_aoi_panel_to_ui(&ui, &state);
+        apply_map_runtime_to_ui(&ui, &state);
+    });
+}
+
+/// Pushes the AOI list to the UI.
+fn apply_aoi_list_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
+    ui.set_aoi_list(state.aoi_list.data(
+        &state.nearby.items,
+        state.auth.is_signed_in,
+        current_unix_ms(),
+    ));
+}
+
+/// Wires drawing a new AOI: the tools, the corners on the map, and the form.
+fn register_aoi_draw_callbacks(
+    ui: &AppWindow,
+    state: &Rc<RefCell<ThirdEyeState>>,
+    store: &Rc<AppStore>,
+) {
+    type Change = Box<dyn FnOnce(&mut ThirdEyeState, &AppStore, &str)>;
+    let (ui_weak, state_rc, store_rc) = (ui.as_weak(), Rc::clone(state), Rc::clone(store));
+    // Runs a change with the store and server address, then refreshes the UI.
+    let apply = Rc::new(move |change: Change| {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = state_rc.try_borrow_mut() else {
+            return;
+        };
+        let server_base = state.config.server_base_url.trim().to_owned();
+        let form_was_open = state.aoi_draw.form_open();
+        change(&mut state, &store_rc, &server_base);
+        apply_aoi_form_to_ui(&ui, &state);
+        if state.aoi_draw.form_open() && !form_was_open {
+            // The form just opened: move the outline out from under it.
+            let corners = state.aoi_draw.corners().to_vec();
+            focus_map_beside_panel(&mut state, &corners);
+            apply_map_runtime_to_ui(&ui, &state);
+        } else {
+            apply_aoi_draw_to_ui(&ui, &state);
+        }
+    });
+
+    let (ui_weak, state_rc, store_rc) = (ui.as_weak(), Rc::clone(state), Rc::clone(store));
+    ui.on_aoi_draw_start(move || {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = state_rc.try_borrow_mut() else {
+            return;
+        };
+        // The form takes the place of the AOI panel.
+        state.aoi = None;
+        let server_base = state.config.server_base_url.trim().to_owned();
+        state.aoi_draw.start(&store_rc, &server_base);
+        // An outline from an earlier time may be anywhere.
+        let corners = state.aoi_draw.corners().to_vec();
+        focus_map_beside_panel(&mut state, &corners);
+        apply_aoi_form_to_ui(&ui, &state);
+        apply_aoi_panel_to_ui(&ui, &state);
+        apply_map_runtime_to_ui(&ui, &state);
+    });
+
+    let run = Rc::clone(&apply);
+    ui.on_aoi_draw_leave(move || run(Box::new(|state, _, _| state.aoi_draw.leave())));
+    let run = Rc::clone(&apply);
+    ui.on_aoi_draw_discard(move || run(Box::new(|state, store, _| state.aoi_draw.discard(store))));
+    let run = Rc::clone(&apply);
+    ui.on_aoi_draw_set_rectangle(move |on| {
+        run(Box::new(move |state, store, _| {
+            state.aoi_draw.set_rectangle(on, store);
+        }));
+    });
+    let run = Rc::clone(&apply);
+    ui.on_aoi_draw_undo(move || run(Box::new(|state, store, _| state.aoi_draw.undo(store))));
+    let run = Rc::clone(&apply);
+    ui.on_aoi_draw_finish(move || {
+        run(Box::new(|state, store, server| {
+            state.aoi_draw.finish(store, server);
+        }));
+    });
+    let run = Rc::clone(&apply);
+    ui.on_aoi_draw_click(move |x, y| {
+        run(Box::new(move |state, store, server| {
+            let corner = state.map_tiles.view_px_to_lat_lon(x, y, state.map.zoom);
+            state.aoi_draw.add(corner, store, server);
+        }));
+    });
+    let run = Rc::clone(&apply);
+    ui.on_aoi_draw_drag(move |index, x, y| {
+        run(Box::new(move |state, _, _| {
+            let to = state.map_tiles.view_px_to_lat_lon(x, y, state.map.zoom);
+            if let Ok(index) = usize::try_from(index) {
+                state.aoi_draw.drag(index, to);
+            }
+        }));
+    });
+    let run = Rc::clone(&apply);
+    ui.on_aoi_draw_drag_end(move || {
+        run(Box::new(|state, store, _| state.aoi_draw.drag_end(store)));
+    });
+    let run = Rc::clone(&apply);
+    ui.on_aoi_draw_select_source(move |index| {
+        run(Box::new(move |state, _, _| {
+            if let Ok(index) = usize::try_from(index) {
+                state.aoi_draw.select_source(index);
+            }
+        }));
+    });
+    let run = Rc::clone(&apply);
+    ui.on_aoi_draw_toggle_target(move |index| {
+        run(Box::new(move |state, _, _| {
+            if let Ok(index) = usize::try_from(index) {
+                state.aoi_draw.toggle_target(index);
+            }
+        }));
+    });
+    let run = apply;
+    ui.on_aoi_draw_save(move |input| {
+        run(Box::new(move |state, store, server| {
+            state.aoi_draw.save(&input, store, server);
+        }));
+    });
+}
+
+/// Pushes the outline being drawn, placed for the current view, to the UI.
+fn apply_aoi_draw_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
+    ui.set_aoi_draw(
+        state
+            .aoi_draw
+            .draw_data(|lat, lon| state.map_tiles.lat_lon_to_view_px(lat, lon, state.map.zoom)),
+    );
+}
+
+/// Pushes the new AOI's form to the UI.
+fn apply_aoi_form_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
+    ui.set_aoi_form(state.aoi_draw.form_data());
+}
+
+/// Applies the answers drawing an AOI waits for, and opens the AOI once it is
+/// created. Returns whether anything changed.
+fn poll_aoi_draw_events(state: &mut ThirdEyeState, store: &AppStore) -> bool {
+    let outcome = state.aoi_draw.poll(store);
+    if let Some(error) = outcome.error {
+        note_api_error(state, &error);
+    }
+    if let Some(aoi) = outcome.created {
+        ensure_aoi_on_map(&mut state.nearby, &aoi);
+        open_aoi(state, store, &aoi.id, &aoi.name, &aoi.outline);
+    }
+    outcome.changed
+}
+
+/// Applies a finished AOI listing. Returns whether anything changed.
+fn poll_aoi_list_events(state: &mut ThirdEyeState, store: &AppStore) -> bool {
+    let (changed, error) = state.aoi_list.poll(store, current_unix_ms());
+    if let Some(error) = error {
+        note_api_error(state, &error);
+    }
+    changed
+}
+
 /// Wires the Map's AOI panel: opening an AOI by clicking it, and the panel's
 /// tabs, snapshot list/arrows and chart clicks.
 fn register_aoi_panel_callbacks(
@@ -2499,16 +2778,7 @@ fn register_aoi_panel_callbacks(
         } else {
             item.outline.clone()
         };
-        focus_map_beside_panel(&mut state, &points);
-        if state.aoi.as_ref().is_none_or(|aoi| aoi.aoi_id != id) {
-            state.aoi = Some(aoi_panel::OpenAoi::open(
-                &id,
-                &name,
-                state.config.server_base_url.trim().to_owned(),
-                store_rc.aoi_analysis().clone(),
-                store_rc.aoi_cache().clone(),
-            ));
-        }
+        open_aoi(&mut state, &store_rc, &id, &name, &points);
         apply_aoi_panel_to_ui(&ui, &state);
         apply_map_runtime_to_ui(&ui, &state);
     });
@@ -2619,36 +2889,74 @@ fn aoi_badge_needed(outline: &[(f64, f64)], tiles: &MapTilesState, zoom: u32) ->
     points.is_empty() || span(|p| p.0).max(span(|p| p.1)) < AOI_BADGE_MAX_SHAPE_PX
 }
 
-/// Rebuilds the map's pins from `nearby.items`. Slint recreates every pin
-/// when the model is replaced, so this only runs when the pins actually
-/// moved (see `pins_built_for`).
+/// The map's pins for `nearby.items`: one per resource, except that fires
+/// too close to tell apart at this zoom share one.
+fn nearby_pins(state: &ThirdEyeState, tz: &jiff::tz::TimeZone) -> Vec<NearbyPin> {
+    let (tiles, zoom) = (&state.map_tiles, state.map.zoom);
+    let pin = |index: usize, item: &NearbyResource| {
+        let (x, y) = tiles.lat_lon_to_view_px(item.lat, item.lon, zoom);
+        NearbyPin {
+            x,
+            y,
+            label: item.name.clone().into(),
+            kind: match item.kind {
+                NearbyKind::Poi => 0,
+                NearbyKind::Aoi => 1,
+                NearbyKind::IntermagnetAnalysis => 2,
+                NearbyKind::Fire => 3,
+            },
+            show_icon: item.kind != NearbyKind::Aoi || aoi_badge_needed(&item.outline, tiles, zoom),
+            index: i32::try_from(index).unwrap_or(-1),
+            count: slint::SharedString::default(),
+        }
+    };
+    let items = &state.nearby.items;
+    let (origin_x, origin_y) = tiles.origin();
+    let fires = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.kind == NearbyKind::Fire)
+        .map(|(index, item)| {
+            let (x, y) = tiles.lat_lon_to_view_px(item.lat, item.lon, zoom);
+            PlacedFire {
+                x: f64::from(x) + origin_x,
+                y: f64::from(y) + origin_y,
+                seen_ms: item.observed_at_ms,
+                index,
+            }
+        });
+    let fire_pins = group_fires(fires).into_iter().map(|group| {
+        let single = pin(group.index, &items[group.index]);
+        if group.count == 1 {
+            return single;
+        }
+        let (x, y) = tiles.world_to_view(group.x, group.y);
+        let newest = group.newest_ms.map_or_else(String::new, |ms| {
+            format!(", newest {}", format_ms_minutes_in(ms, tz))
+        });
+        NearbyPin {
+            x,
+            y,
+            label: format!("{} fires{newest}", group.count).into(),
+            count: short_count(group.count).into(),
+            ..single
+        }
+    });
+    // Fires first, so the other pins are drawn on top of them.
+    let others = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.kind != NearbyKind::Fire)
+        .map(|(index, item)| pin(index, item));
+    fire_pins.chain(others).collect()
+}
+
+/// Rebuilds the map's pins. Slint recreates every pin when the model is
+/// replaced, so this only runs when the pins actually moved (see
+/// `pins_built_for`).
 fn set_nearby_pins(ui: &AppWindow, state: &ThirdEyeState) {
-    let nearby_pin_model = VecModel::from(
-        state
-            .nearby
-            .items
-            .iter()
-            .map(|item| {
-                let (x, y) = state
-                    .map_tiles
-                    .lat_lon_to_view_px(item.lat, item.lon, state.map.zoom);
-                NearbyPin {
-                    x,
-                    y,
-                    label: item.name.clone().into(),
-                    kind: match item.kind {
-                        NearbyKind::Poi => 0,
-                        NearbyKind::Aoi => 1,
-                        NearbyKind::IntermagnetAnalysis => 2,
-                        NearbyKind::Fire => 3,
-                    },
-                    show_icon: item.kind != NearbyKind::Aoi
-                        || aoi_badge_needed(&item.outline, &state.map_tiles, state.map.zoom),
-                }
-            })
-            .collect::<Vec<_>>(),
-    );
-    ui.set_nearby_pins(ModelRc::new(nearby_pin_model));
+    let pins = nearby_pins(state, &jiff::tz::TimeZone::system());
+    ui.set_nearby_pins(ModelRc::new(VecModel::from(pins)));
 }
 
 fn apply_map_runtime_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
@@ -2745,6 +3053,7 @@ fn apply_map_runtime_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
         })
         .collect();
     ui.set_aoi_shapes(ModelRc::new(VecModel::from(aoi_shapes)));
+    apply_aoi_draw_to_ui(ui, state);
     let scale_lat = state.map.lat.unwrap_or(45.0);
     let (bar_px, bar_text) = compute_scale_bar(state.map.zoom, scale_lat);
     ui.set_scale_bar_width(bar_px);
@@ -4241,6 +4550,8 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
     });
 
     register_aoi_panel_callbacks(ui, &state, &store);
+    register_aoi_list_callbacks(ui, &state, &store);
+    register_aoi_draw_callbacks(ui, &state, &store);
 
     let ui_weak = ui.as_weak();
     let state_for_map_center_on_pin = Rc::clone(&state);
@@ -4785,7 +5096,13 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
                 if let Err(err) = store_for_sign_in.aoi_cache().clear() {
                     eprintln!("failed to clear the AOI cache: {err:#}");
                 }
+                if let Err(err) = store_for_sign_in.aoi_list_cache().clear() {
+                    eprintln!("{err:#}");
+                }
+                state.aoi_list = aoi_list::AoiListState::new();
+                apply_aoi_list_to_ui(&ui, &state);
                 state.auth.is_signed_in = true;
+                state.auth.is_admin = store_for_sign_in.api().is_admin();
                 state.auth.signed_in_as.clone_from(&outcome.email);
                 // The "Signed in as <email>" line is rendered from
                 // `auth_signed_in_as`; keep the status line complementary so
@@ -4835,6 +5152,17 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
         if let Err(err) = store_for_sign_out.aoi_cache().clear() {
             eprintln!("failed to clear the AOI cache: {err:#}");
         }
+        state.aoi_list = aoi_list::AoiListState::new();
+        if let Err(err) = store_for_sign_out.aoi_list_cache().clear() {
+            eprintln!("{err:#}");
+        }
+        // Before the new one below, which picks up a saved outline.
+        if let Err(err) = store_for_sign_out.config().clear(config_keys::AOI_DRAFT) {
+            eprintln!("{err:#}");
+        }
+        state.aoi_draw = aoi_draw::AoiDraw::new(&store_for_sign_out);
+        apply_aoi_list_to_ui(&ui, &state);
+        apply_aoi_draw_to_ui(&ui, &state);
         apply_aoi_panel_to_ui(&ui, &state);
         match store_for_sign_out.auth().logout(&server_base) {
             Ok(()) => {
@@ -6511,6 +6839,16 @@ fn main() -> Result<()> {
             if aoi_changed {
                 apply_aoi_panel_to_ui(&ui, &state);
             }
+            let draw_changed = poll_aoi_draw_events(&mut state, &poll_store);
+            if draw_changed {
+                apply_aoi_form_to_ui(&ui, &state);
+                apply_aoi_panel_to_ui(&ui, &state);
+                apply_map_runtime_to_ui(&ui, &state);
+            }
+            let aoi_list_changed = poll_aoi_list_events(&mut state, &poll_store);
+            if aoi_list_changed || (nearby_changed && state.aoi_list.is_open()) {
+                apply_aoi_list_to_ui(&ui, &state);
+            }
             // Keeps a signed-in session usable indefinitely even when the app
             // sits idle; `session_changed` only flips when the session actually
             // ended and the UI has to fall back to the sign-in form.
@@ -6769,6 +7107,24 @@ mod tests {
     }
 
     #[test]
+    fn an_aoi_picked_from_the_list_is_put_on_the_map_once() {
+        let mut state = home_state();
+        let aoi = third_eye_client::storage::aoi_list::AoiListItem {
+            id: "a".into(),
+            name: "Bay".into(),
+            collection: String::new(),
+            outline: vec![(42.0, 18.0), (42.0, 18.4), (42.2, 18.4), (42.2, 18.0)],
+        };
+        let before = state.nearby.items.len();
+        super::ensure_aoi_on_map(&mut state.nearby, &aoi);
+        super::ensure_aoi_on_map(&mut state.nearby, &aoi);
+        assert_eq!(state.nearby.items.len(), before + 1);
+        let added = state.nearby.items.last().unwrap();
+        assert!((added.lat - 42.1).abs() < 1e-9 && (added.lon - 18.2).abs() < 1e-9);
+        assert_eq!(added.outline, aoi.outline);
+    }
+
+    #[test]
     fn clicking_an_aoi_fits_it_beside_the_panel() {
         let mut state = home_state();
         state
@@ -6812,6 +7168,30 @@ mod tests {
         assert!(super::aoi_badge_needed(&outline, &state.map_tiles, 10));
         assert!(!super::aoi_badge_needed(&outline, &state.map_tiles, 16));
         assert!(super::aoi_badge_needed(&[], &state.map_tiles, 16));
+    }
+
+    #[test]
+    fn fires_share_a_pin_until_zoomed_in_and_other_pins_keep_their_item() {
+        let mut state = home_state();
+        let fire = |id: &str, lon: f64| NearbyResource {
+            kind: NearbyKind::Fire,
+            observed_at_ms: Some(0),
+            id: id.to_owned(),
+            ..poi(42.9, lon)
+        };
+        state.nearby.items = vec![fire("a", 17.1), poi(42.9, 17.1), fire("b", 17.101)];
+        let utc = jiff::tz::TimeZone::UTC;
+        state.map.zoom = 3;
+        let pins = super::nearby_pins(&state, &utc);
+        assert_eq!(pins.len(), 2);
+        assert_eq!((pins[0].kind, pins[0].count.as_str()), (3, "2"));
+        assert_eq!(pins[0].label, "2 fires, newest 1970-01-01 00:00 UTC");
+        // Tapping a pin uses its item, not its place among the pins.
+        assert_eq!((pins[1].kind, pins[1].index), (0, 1));
+        state.map.zoom = 19;
+        let pins = super::nearby_pins(&state, &utc);
+        assert_eq!(pins.len(), 3);
+        assert!(pins.iter().all(|pin| pin.count.is_empty()));
     }
 
     #[test]
