@@ -85,6 +85,27 @@ pub fn format_epoch_ms_utc(secs: u64) -> String {
     format!("{yr:04}-{mo:02}-{d:02} {h:02}:{m:02}:{s:02} UTC")
 }
 
+/// Epoch-millis `ms` as `YYYY-MM-DD HH:MM` plus the zone's abbreviation in
+/// `tz`, e.g. "2026-07-07 11:48 CEST". The zone is shown so a time read
+/// offshore, or next to the web app, is never ambiguous.
+#[must_use]
+pub fn format_ms_minutes_in(ms: i64, tz: &jiff::tz::TimeZone) -> String {
+    zoned(ms, tz).strftime("%Y-%m-%d %H:%M %Z").to_string()
+}
+
+/// Epoch-millis `ms` as the `YYYY-MM-DD` date it falls on in `tz`.
+#[must_use]
+pub fn format_ms_date_in(ms: i64, tz: &jiff::tz::TimeZone) -> String {
+    zoned(ms, tz).strftime("%Y-%m-%d").to_string()
+}
+
+/// `ms` in `tz`; the Unix epoch if `ms` is beyond jiff's range (±9999 years).
+fn zoned(ms: i64, tz: &jiff::tz::TimeZone) -> jiff::ZonedDateTime {
+    jiff::Timestamp::from_millisecond(ms)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(tz.clone())
+}
+
 /// `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)` -> Unix ms.
 #[must_use]
 pub fn parse_rfc3339_ms(text: &str) -> Option<i64> {
@@ -285,6 +306,49 @@ mod tests {
     #[test]
     fn format_bytes_negative_clamps_to_zero() {
         assert_eq!(format_bytes(-100), "0 B");
+    }
+
+    // ---- format_ms_minutes_in / format_ms_date_in -------------------------
+
+    fn zagreb() -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::get("Europe/Zagreb").unwrap()
+    }
+
+    #[test]
+    fn local_times_show_the_zone_and_follow_daylight_saving() {
+        // 2026-07-07 09:48:49 UTC, the web shows 11:48 in Croatia
+        assert_eq!(
+            format_ms_minutes_in(1_783_417_729_000, &zagreb()),
+            "2026-07-07 11:48 CEST"
+        );
+        // 2026-01-15 09:48:49 UTC, winter time
+        assert_eq!(
+            format_ms_minutes_in(1_768_470_529_000, &zagreb()),
+            "2026-01-15 10:48 CET"
+        );
+        assert_eq!(
+            format_ms_minutes_in(1_783_417_729_000, &jiff::tz::TimeZone::UTC),
+            "2026-07-07 09:48 UTC"
+        );
+    }
+
+    #[test]
+    fn local_dates_can_differ_from_the_utc_date() {
+        // 2026-07-07 23:30 UTC is already the 8th in Croatia
+        let ms = 1_783_467_000_000;
+        assert_eq!(
+            format_ms_date_in(ms, &jiff::tz::TimeZone::UTC),
+            "2026-07-07"
+        );
+        assert_eq!(format_ms_date_in(ms, &zagreb()), "2026-07-08");
+    }
+
+    #[test]
+    fn out_of_range_times_fall_back_to_the_epoch() {
+        assert_eq!(
+            format_ms_minutes_in(i64::MAX, &jiff::tz::TimeZone::UTC),
+            "1970-01-01 00:00 UTC"
+        );
     }
 
     // ---- format_epoch_ms_utc ---------------------------------------------

@@ -11,8 +11,9 @@ use std::fmt::Write as _;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
+use jiff::tz::TimeZone;
 use slint::{Color, ModelRc, VecModel};
-use third_eye_client::formatting::format_epoch_ms_utc;
+use third_eye_client::formatting::{format_ms_date_in, format_ms_minutes_in};
 use third_eye_client::storage::aoi_analysis::{
     AoiAnalysisCache, AoiAnalysisClient, AoiOverview, CHART_TARGETS, SnapshotDetail, VIEW_TARGETS,
 };
@@ -299,11 +300,14 @@ impl OpenAoi {
             return data;
         };
         let count = overview.snapshots.len();
+        // This computer's zone, as the web app shows the viewer's; UTC if
+        // the system's zone can't be found.
+        let tz = TimeZone::system();
         if let Some(selected) = self.selected {
             let snapshot = &overview.snapshots[selected];
             data.snapshot_label = format!(
                 "{}{}",
-                snapshot_time(snapshot.taken_at_ms),
+                snapshot_time(snapshot.taken_at_ms, &tz),
                 self.visibility_text(&snapshot.image_id)
                     .map_or_else(String::new, |v| format!(" - {v}"))
             )
@@ -317,7 +321,7 @@ impl OpenAoi {
             .enumerate()
             .rev()
             .map(|(index, snapshot)| AoiSnapshotRow {
-                label: snapshot_time(snapshot.taken_at_ms).into(),
+                label: snapshot_time(snapshot.taken_at_ms, &tz).into(),
                 visibility: self
                     .visibility_text(&snapshot.image_id)
                     .unwrap_or_else(|| "\u{2026}".to_owned())
@@ -333,8 +337,8 @@ impl OpenAoi {
             .collect();
         data.charts = ModelRc::new(VecModel::from(charts));
         if let (Some(first), Some(last)) = (overview.snapshots.first(), overview.snapshots.last()) {
-            data.first_date = snapshot_date(first.taken_at_ms).into();
-            data.last_date = snapshot_date(last.taken_at_ms).into();
+            data.first_date = format_ms_date_in(first.taken_at_ms, &tz).into();
+            data.last_date = format_ms_date_in(last.taken_at_ms, &tz).into();
         }
         data
     }
@@ -409,16 +413,9 @@ fn chart_color(target: TargetName) -> Color {
     }
 }
 
-/// "2026-07-07 09:48 UTC".
-fn snapshot_time(ms: i64) -> String {
-    let full = format_epoch_ms_utc(u64::try_from(ms / 1000).unwrap_or(0));
-    // "YYYY-MM-DD HH:MM:SS UTC" -> drop the seconds.
-    format!("{} UTC", &full[..16])
-}
-
-/// "2026-07-07".
-fn snapshot_date(ms: i64) -> String {
-    format_epoch_ms_utc(u64::try_from(ms / 1000).unwrap_or(0))[..10].to_owned()
+/// "2026-07-07 11:48 CEST" in `tz`.
+fn snapshot_time(ms: i64, tz: &TimeZone) -> String {
+    format_ms_minutes_in(ms, tz)
 }
 
 fn run_worker(
@@ -639,6 +636,9 @@ mod tests {
 
     #[test]
     fn formats_snapshot_times_in_utc() {
-        assert_eq!(snapshot_time(1_783_417_729_000), "2026-07-07 09:48 UTC");
+        assert_eq!(
+            snapshot_time(1_783_417_729_000, &jiff::tz::TimeZone::UTC),
+            "2026-07-07 09:48 UTC"
+        );
     }
 }

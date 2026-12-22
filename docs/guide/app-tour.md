@@ -43,7 +43,7 @@ While you are signed in, the map also shows what the third-eye server knows abou
 Zoomed out, an area of interest is marked with a red badge, like the fire and Magnetograph icons. Closer in, its outline and image take over. Click an area of interest to open its panel on the right; the map zooms to show the whole area beside the panel:
 
 - **View** switches the layer drawn over the area: **RGB** (the satellite image), **POLLUTION**, **CHL**, **TSM** or **CDOM**, whichever the analysis produced. The colour legend of the layer is shown under the date.
-- The arrows and the **Snapshot** list choose which satellite pass to show, newest first, with how much of it was clear of cloud (**Visibility**).
+- The arrows and the **Snapshot** list choose which satellite pass to show, newest first, with how much of it was clear of cloud (**Visibility**). Times are in this computer's time zone, as on the web, with the zone shown (for example `11:48 CEST`); if the computer's zone can't be found, they are in UTC.
 - The charts show each value's average over the area for every snapshot. Snapshots are placed by their date, so gaps between passes show as gaps. Each chart's height follows the layer's colour legend, so a high point means the same as a warm colour on the map. POLLUTION is shown as its classes P1 to P5, one band each. The other charts are marked with the legend's ticks (for example 0, 2, 4, 6, 8, 12) at equal steps, as on the legend. Click a chart to jump to the snapshot at that date; the dot marks the one shown.
 
 Once an area is opened, all its snapshots are downloaded in the background and saved, so it can be browsed offline later. Close the panel with **✕**.

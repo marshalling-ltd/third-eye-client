@@ -32,12 +32,13 @@ directories = "6"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 imageproc = "0.27"
 ab_glyph = "0.2"
+jiff = "1.1"
 libc = "0.2"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "cookies", "json", "rustls", "query"] }
 rusqlite = { version = "0.40", features = ["bundled"] }
 rusqlite_migration = "2"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 sha2 = "0.11"
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg"] }
 serialport = "4"
