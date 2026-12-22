@@ -47,7 +47,7 @@ into the UI.
 to the UI. Because ffmpeg can't bind to a network interface itself, it connects to an in-process forwarder that pins the connection to the ROV's interface (see [ROV network interface binding](../explanation/finding-the-rov.md)).
 
 **Server session.** Every backend call goes through `ApiSession`, which refreshes the access token from the persisted refresh cookie before it expires, and once more on a
-401/403. Only a rejected refresh signs the user out; transport failures don't, so the app stays usable offshore without internet.
+401/403. Only a rejected refresh signs the user out; transport failures don't, so the app stays usable offshore without internet. Each refresh cookie works once, so refreshes run one at a time and calls that were waiting reuse the new token.
 
 **Talking to the platform.** Everything below goes through `ApiSession`; the UI thread never blocks on the network.
 

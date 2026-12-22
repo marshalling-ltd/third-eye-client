@@ -1927,8 +1927,12 @@ fn poll_nearby_events(state: &mut ThirdEyeState) -> bool {
                 state.nearby.status_text = if note_api_error(state, &err) {
                     "Nearby: session expired, sign in again.".to_string()
                 } else if let Some(saved_at_ms) = state.nearby.saved_at_ms {
+                    let reason = match &err {
+                        ApiError::Transport(_) => "server unreachable".to_string(),
+                        _ => format!("search failed ({err})"),
+                    };
                     saved_results_status(
-                        "Nearby: server unreachable, ",
+                        &format!("Nearby: {reason}, "),
                         state.nearby.items.len(),
                         saved_at_ms,
                     )
@@ -6743,6 +6747,25 @@ mod tests {
                 .status_text
                 .starts_with("Nearby: server unreachable, showing 1 saved")
         );
+
+        // The server answered with an error: don't call that unreachable.
+        state.nearby.fetch_in_progress = true;
+        tx.send(NearbyEvent::Fetched {
+            area: (42.93, 17.17, 10_000.0),
+            result: Err(third_eye_client::storage::api::ApiError::Server {
+                status: reqwest::StatusCode::FORBIDDEN,
+                message: String::new(),
+            }),
+            aoi_frames: std::collections::HashMap::new(),
+            fire_error: None,
+            fires_total: 0,
+        })
+        .unwrap();
+        poll_nearby_events(&mut state);
+        assert!(state.auth.is_signed_in);
+        assert!(state.nearby.status_text.starts_with(
+            "Nearby: search failed (you are signed in, but the server refused this request"
+        ));
     }
 
     #[test]

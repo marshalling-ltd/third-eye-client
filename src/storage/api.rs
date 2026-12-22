@@ -17,6 +17,9 @@
 //! the app keeps refreshing before the *current* refresh token's own expiry,
 //! not just the original one issued at login.
 //!
+//! Because each refresh cookie works only once, refreshes run one at a time and
+//! calls that were waiting reuse the new token (see `ApiSession::refresh`).
+//!
 //! Only a rejected *refresh* ends the session. That (and only that) clears the
 //! local session and surfaces [`ApiError::SessionExpired`], which the UI maps
 //! back to the sign-in form. Transport failures deliberately do **not** clear
@@ -25,7 +28,7 @@
 //! their cached devices and active-device selection are concerned.
 
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use reqwest::StatusCode;
@@ -77,7 +80,22 @@ impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ApiError::Server { status, message } => {
-                write!(f, "server request failed (HTTP {status}): {message}")
+                // A rejected refresh is `SessionExpired`, so a 401/403 that
+                // gets here was refused with the user still signed in.
+                f.write_str(if is_auth_rejection(*status) {
+                    "you are signed in, but the server refused this request"
+                } else if status.is_server_error() {
+                    "the server had a problem"
+                } else {
+                    "server request failed"
+                })?;
+                write!(f, " (HTTP {status})")?;
+                let detail = server_error_detail(message);
+                if detail.is_empty() {
+                    Ok(())
+                } else {
+                    write!(f, ": {detail}")
+                }
             }
             ApiError::Transport(err) => write!(f, "network or decoding failure: {err:#}"),
             ApiError::NotAuthenticated => f.write_str("no active session; please sign in"),
@@ -124,6 +142,31 @@ fn is_auth_rejection(status: StatusCode) -> bool {
     status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN
 }
 
+/// The part of an error response worth showing: the server's own `message` when
+/// the body is JSON, nothing for an HTML page (e.g. a proxy's 502 during a
+/// deployment), otherwise the start of the body.
+fn server_error_detail(body: &str) -> String {
+    const MAX_CHARS: usize = 200;
+    let body = body.trim();
+    if body.starts_with('<') {
+        return String::new();
+    }
+    let json = serde_json::from_str::<serde_json::Value>(body).ok();
+    json.as_ref()
+        .and_then(|json| json.get("message")?.as_str())
+        .unwrap_or(body)
+        .chars()
+        .take(MAX_CHARS)
+        .collect()
+}
+
+/// A refresh that couldn't reach the server, kept for the calls that were
+/// waiting on it.
+struct FailedRefresh {
+    at: Instant,
+    message: String,
+}
+
 /// Authenticated-call facade held by `AppStore` and handed to every domain
 /// client (`DevicesClient`, `SearchClient`, ...). Cloneable and `Send` so it
 /// can be moved into background worker threads.
@@ -133,6 +176,8 @@ pub struct ApiSession {
     /// Unix-ms of the last refresh we performed. Used only to rate-limit
     /// proactive refreshes of tokens with an unknown expiry.
     last_refresh_ms: Arc<Mutex<i64>>,
+    /// Held for the whole refresh round-trip, so only one runs at a time.
+    refresh_gate: Arc<Mutex<Option<FailedRefresh>>>,
 }
 
 impl ApiSession {
@@ -140,6 +185,7 @@ impl ApiSession {
         Self {
             auth,
             last_refresh_ms: Arc::new(Mutex::new(0)),
+            refresh_gate: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -174,7 +220,7 @@ impl ApiSession {
         if !needs_refresh {
             return Ok(token);
         }
-        match self.refresh(server_base) {
+        match self.refresh(server_base, &token) {
             Ok(refreshed) => Ok(refreshed),
             // Couldn't reach the server to refresh. Hand back what we have and
             // let the call itself decide: it may still be accepted (clock skew,
@@ -190,10 +236,35 @@ impl ApiSession {
         }
     }
 
-    /// Forces a refresh through the persisted refresh cookie, mapping a
+    /// Replaces `stale_token` through the persisted refresh cookie, mapping a
     /// rejected cookie to [`ApiError::SessionExpired`] and clearing the local
     /// session in that case.
-    pub fn refresh(&self, server_base: &str) -> Result<String, ApiError> {
+    ///
+    /// The server accepts each refresh cookie once, so two refreshes in flight
+    /// would get the second one rejected and sign the user out. They therefore
+    /// run one at a time, and a call that waited takes over the outcome of the
+    /// refresh it waited for: its new token, or its failure to reach the server
+    /// (otherwise every waiting call would sit through its own timeout).
+    fn refresh(&self, server_base: &str, stale_token: &str) -> Result<String, ApiError> {
+        let started = Instant::now();
+        let mut last_failure = self
+            .refresh_gate
+            .lock()
+            .expect("api session refresh gate mutex poisoned");
+        let current = self
+            .auth
+            .current_session()
+            .map_err(ApiError::Transport)?
+            .ok_or(ApiError::NotAuthenticated)?
+            .access_token;
+        if current != stale_token {
+            return Ok(current);
+        }
+        if let Some(failure) = last_failure.as_ref().filter(|f| f.at >= started) {
+            return Err(ApiError::Transport(anyhow::anyhow!(
+                failure.message.clone()
+            )));
+        }
         match self.auth.refresh(server_base) {
             Ok(token) => {
                 self.record_refresh();
@@ -208,6 +279,13 @@ impl ApiSession {
                 // would be pointless.
                 self.auth.clear_local_session();
                 Err(ApiError::SessionExpired)
+            }
+            Err(AuthError::Transport(err)) => {
+                *last_failure = Some(FailedRefresh {
+                    at: Instant::now(),
+                    message: format!("{err:#}"),
+                });
+                Err(ApiError::Transport(err))
             }
             Err(err) => Err(err.into()),
         }
@@ -255,7 +333,7 @@ impl ApiSession {
                 eprintln!(
                     "third-eye-client: access token rejected (HTTP {status}): {message}. Refreshing and retrying once."
                 );
-                let refreshed = self.refresh(server_base)?;
+                let refreshed = self.refresh(server_base, &token)?;
                 operation(&refreshed)
             }
             other => other,
@@ -511,6 +589,30 @@ mod tests {
     }
 
     #[test]
+    fn server_errors_say_what_went_wrong() {
+        let render = |status, message: &str| {
+            ApiError::Server {
+                status,
+                message: message.into(),
+            }
+            .to_string()
+        };
+        assert_eq!(
+            render(
+                StatusCode::FORBIDDEN,
+                r#"{"status":"fail","message":"not your device"}"#
+            ),
+            "you are signed in, but the server refused this request \
+             (HTTP 403 Forbidden): not your device"
+        );
+        assert_eq!(
+            render(StatusCode::BAD_GATEWAY, "<html>nginx</html>"),
+            "the server had a problem (HTTP 502 Bad Gateway)"
+        );
+        assert_eq!(server_error_detail(&"x".repeat(500)).len(), 200);
+    }
+
+    #[test]
     fn auth_errors_map_onto_api_errors() {
         let server = ApiError::from(AuthError::Server {
             status: StatusCode::BAD_REQUEST,
@@ -686,6 +788,53 @@ mod tests {
             Err(ApiError::SessionExpired)
         ));
         assert!(!store.api().has_session());
+    }
+
+    /// The server accepts each refresh token once: a second concurrent refresh
+    /// would replay the used one, be rejected, and wipe the new session.
+    #[test]
+    fn concurrent_calls_share_one_refresh() {
+        const CALLS: usize = 4;
+        let mut server = mockito::Server::new();
+        let store = signed_in(&mut server, &make_jwt(1));
+        let fresh = make_jwt(2_000_000_000);
+        let body = serde_json::json!({
+            "access_token": fresh,
+            "refresh_token": "def",
+            "status": "success"
+        })
+        .to_string();
+        let accepted = server
+            .mock("POST", "/api/v1/account/refresh-access-token")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_chunked_body(move |writer| {
+                // Long enough for every thread to have seen the expired token.
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                writer.write_all(body.as_bytes())
+            })
+            .expect(1)
+            .create();
+        let replayed = mock_refresh(&mut server, 401, "x").expect(0).create();
+
+        let url = server.url();
+        let barrier = Arc::new(std::sync::Barrier::new(CALLS));
+        let workers: Vec<_> = (0..CALLS)
+            .map(|_| {
+                let (api, url) = (store.api().clone(), url.clone());
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    api.access_token(&url)
+                })
+            })
+            .collect();
+        for worker in workers {
+            assert_eq!(worker.join().unwrap().unwrap(), fresh);
+        }
+        assert!(store.api().has_session());
+        accepted.assert();
+        replayed.assert();
     }
 
     #[test]

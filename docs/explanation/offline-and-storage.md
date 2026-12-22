@@ -13,7 +13,7 @@ The app is designed for use at sea, where the internet may not be available. The
 
 ## Staying signed in
 
-Signing in gives the app a short-lived access token and a refresh cookie, both kept in the local database, so a restart does not sign you out. The app refreshes the token before it expires and every 15 minutes while you are signed in. It signs you out only when the server **rejects** a refresh. If the network is simply unreachable, an error is shown, the session is kept and the last known devices are still used.
+Signing in gives the app a short-lived access token and a refresh cookie, both kept in the local database, so a restart does not sign you out. The app refreshes the token before it expires and every 15 minutes while you are signed in. It signs you out only when the server **rejects** a refresh. If the network is simply unreachable, an error is shown, the session is kept and the last known devices are still used. If the server answers but refuses a request or has a problem of its own, the message says so, and you stay signed in.
 
 ## Map tiles
 
