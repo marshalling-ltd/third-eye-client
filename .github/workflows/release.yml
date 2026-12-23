@@ -10,44 +10,30 @@ on:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # macOS x86_64 ffmpeg bundle — built natively on Intel hardware.
-  #
-  # macos-15 runners are Apple Silicon. Homebrew's installer now refuses to
-  # bootstrap an x86_64 install under Rosetta ("Homebrew on macOS is only
-  # supported on Apple Silicon processors!"), and even after working around
-  # that, several ffmpeg dependencies no longer have x86_64 bottles published
-  # and fall back to compiling from source under emulation — over an hour and
-  # still not done. Building this leg on a native Intel runner sidesteps all
-  # of that: Homebrew behaves normally and every dependency pours as a bottle.
-  # ---------------------------------------------------------------------------
-  build-macos-ffmpeg-x86_64:
-    runs-on: macos-15-intel
-    steps:
-      - name: Bundle ffmpeg
-        run: |
-          brew install --quiet dylibbundler
-          brew install --quiet ffmpeg
-          mkdir -p ffmpeg-x86_64/lib
-          cp "$(brew --prefix)/bin/ffmpeg" ffmpeg-x86_64/ffmpeg
-          dylibbundler -od -b \
-            -x ffmpeg-x86_64/ffmpeg \
-            -d ffmpeg-x86_64/lib \
-            -p '@executable_path/lib/'
-          file ffmpeg-x86_64/ffmpeg
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ffmpeg-x86_64
-          path: ffmpeg-x86_64
-
-  # ---------------------------------------------------------------------------
   # macOS — universal .app wrapped in a .dmg
   # ---------------------------------------------------------------------------
   build-macos:
-    needs: build-macos-ffmpeg-x86_64
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
+
+      # Homebrew no longer publishes x86_64 packages. Building ffmpeg from
+      # source on an Intel runner took over 80 minutes and then failed, so
+      # Intel Macs get the ffmpeg (9.0.1) from our own v0.1.16 installer: keep
+      # that release. To update it, point these at a DMG with a newer one.
+      - name: Get ffmpeg (x86_64)
+        env:
+          DMG_URL: https://github.com/marshalling-ltd/third-eye-client/releases/download/v0.1.16/Third.Eye.Client.macos-universal.dmg
+          DMG_SHA256: 778f08bc5c97d45e81ed268dbfd964761555c72e4748fae9a748d749988e4ad5
+        run: |
+          curl -fsSL --retry 3 "$DMG_URL" -o ffmpeg-source.dmg
+          echo "$DMG_SHA256  ffmpeg-source.dmg" | shasum -a 256 -c -
+          hdiutil attach ffmpeg-source.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/ffmpeg-source"
+          cp -R "$RUNNER_TEMP/ffmpeg-source/Third Eye.app/Contents/MacOS/bin/x86_64" ffmpeg-x86_64
+          hdiutil detach "$RUNNER_TEMP/ffmpeg-source"
+          rm ffmpeg-source.dmg
+          lipo ffmpeg-x86_64/ffmpeg -verify_arch x86_64
+          ls ffmpeg-x86_64/lib/*.dylib
 
       - name: Install Rust targets
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -64,10 +50,8 @@ jobs:
 
       - name: Bundle ffmpeg (arm64)
         run: |
-          # macos-15 runners are arm64 (Apple Silicon) natively, so plain
-          # `brew install` only gives us an arm64 binary. The x86_64 slice is
-          # built natively on an Intel runner by the build-macos-ffmpeg-x86_64
-          # job and downloaded below.
+          # macos-15 runners are arm64 (Apple Silicon), so `brew install` gives
+          # an arm64 ffmpeg. The x86_64 one is fetched above.
           #
           # A plain lipo-merged ffmpeg still wouldn't run anywhere else,
           # though: Homebrew's ffmpeg is dynamically linked against ~20
@@ -88,16 +72,6 @@ jobs:
             -d ffmpeg-arm64/lib \
             -p '@executable_path/lib/'
           file ffmpeg-arm64/ffmpeg
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: ffmpeg-x86_64
-          path: ffmpeg-x86_64
-
-      - name: Restore x86_64 ffmpeg executable bit
-        run: |
-          chmod 755 ffmpeg-x86_64/ffmpeg
-          file ffmpeg-x86_64/ffmpeg
 
       - name: Assemble .app bundle
         run: |

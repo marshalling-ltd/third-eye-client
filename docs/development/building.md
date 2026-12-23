@@ -172,7 +172,7 @@ Official installers (DMG, NSIS installer, AppImage) are built by the [`Release` 
 
 | Platform | Local script | Release | To produce the release form locally |
 |---|---|---|---|
-| macOS | `.app` with one ffmpeg | DMG; each architecture gets its own self-contained ffmpeg + dylibs directory, the x86_64 one built on a native Intel runner (`macos-15-intel`) | Wrap the `.app` with `hdiutil create -volname "Third Eye" -srcfolder <dir with the .app> -ov -format UDZO out.dmg`. The bundled ffmpeg then runs on your architecture only |
+| macOS | `.app` with one ffmpeg | DMG; each architecture gets its own self-contained ffmpeg + dylibs directory, the x86_64 one taken from the v0.1.16 DMG because Homebrew no longer publishes Intel packages | Wrap the `.app` with `hdiutil create -volname "Third Eye" -srcfolder <dir with the .app> -ov -format UDZO out.dmg`. The bundled ffmpeg then runs on your architecture only |
 | Windows | Zip (MinGW) or bare `.exe` (MSVC) | NSIS installer from the MSVC build | See below |
 | Linux | AppImage with your system ffmpeg | AppImage with a static ffmpeg build | Pass `FFMPEG_SOURCE` pointing at a static ffmpeg |
 
