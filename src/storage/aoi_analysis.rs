@@ -39,6 +39,8 @@ pub const CHART_TARGETS: [TargetName; 4] = [
 /// Colour-scale maximum when the AOI's options don't name one (the
 /// platform's default for CHL/TSM/CDOM).
 const DEFAULT_VMAX: f64 = 12.0;
+/// Parts a chart's axis is divided into when only its two ends are known.
+const PLAIN_SCALE_PARTS: u32 = 4;
 
 /// POLLUTION is classified into P1..P5, values 1..5 (the model's
 /// `PollutionAnalysisResult`), whatever its `vmax`.
@@ -130,7 +132,8 @@ impl AoiOverview {
     /// - POLLUTION is categorical: one equal band per class P1..P5.
     /// - The others put the colour-bar ticks (`scale`, scaled so the last is
     ///   `vmax`) at equal heights and interpolate between them, as the model's
-    ///   `MyBoundsNormalize` does; without a usable scale, 0..vmax.
+    ///   `MyBoundsNormalize` does; without a usable scale, 0..vmax
+    ///   in even steps.
     #[must_use]
     pub fn axis(&self, target: TargetName) -> ChartAxis {
         if target == TargetName::Pollution {
@@ -146,7 +149,15 @@ impl AoiOverview {
                 gridlines: (1..POLLUTION_CLASSES).map(|k| f64::from(k) / n).collect(),
             };
         }
-        let bounds = self.bounds(target);
+        let mut bounds = self.bounds(target);
+        // Two ticks alone are hard to read a value from. Even steps leave the
+        // heights in `normalize` as they are.
+        if let [low, high] = bounds[..] {
+            let step = (high - low) / f64::from(PLAIN_SCALE_PARTS);
+            bounds = (0..=PLAIN_SCALE_PARTS)
+                .map(|i| low + step * f64::from(i))
+                .collect();
+        }
         let last = (bounds.len() - 1) as f64;
         let ticks: Vec<AxisTick> = bounds
             .iter()
@@ -634,9 +645,17 @@ mod tests {
         // A scale is rescaled to vmax, as the model does.
         aoi.vmax = vec![(TargetName::Chl, 24.0)];
         assert_eq!(aoi.axis(TargetName::Chl).ticks[5].label, "24");
-        // An unusable scale falls back to 0..vmax.
+        // An unusable scale falls back to 0..vmax in even steps, each at the
+        // height of its value.
         aoi.scale = vec![(TargetName::Chl, vec![0.75, 1.2, 0.5, 1.0])];
-        assert_eq!(aoi.axis(TargetName::Chl).ticks.len(), 2);
+        let axis = aoi.axis(TargetName::Chl);
+        let labels: Vec<_> = axis.ticks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["0", "6", "12", "18", "24"]);
+        assert_eq!(axis.gridlines, vec![0.25, 0.5, 0.75]);
+        for tick in &axis.ticks {
+            let height = aoi.normalize(TargetName::Chl, tick.label.parse().unwrap());
+            assert!((height - tick.y).abs() < 1e-9);
+        }
     }
 
     #[test]
@@ -646,7 +665,7 @@ mod tests {
         assert_eq!(aoi.chart_points(TargetName::Chl)[1], None);
         let tsm = aoi.axis(TargetName::Tsm);
         let labels: Vec<_> = tsm.ticks.iter().map(|t| t.label.as_str()).collect();
-        assert_eq!(labels, ["0", "12"]);
+        assert_eq!(labels, ["0", "3", "6", "9", "12"]);
         assert!(!aoi.has_series(TargetName::Tsm));
     }
 

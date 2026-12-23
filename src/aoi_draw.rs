@@ -27,6 +27,15 @@ const SCHEDULES: [(&str, Option<&str>); 3] = [
     ("Never", None),
 ];
 
+/// A new area starts with the images of this many days back, so that it shows
+/// something before the satellite's next pass. Same as on the web.
+const IMAGES_FROM_DAYS: i64 = 30;
+
+/// The date the form suggests to take images from.
+fn default_images_from(today: jiff::civil::Date) -> jiff::civil::Date {
+    today.saturating_sub(jiff::Span::new().days(IMAGES_FROM_DAYS))
+}
+
 /// The outline as drawn so far.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Draft {
@@ -474,7 +483,9 @@ impl AoiDraw {
             collections: self.choices.collections.clone(),
             schedules: self.choices.schedules.clone(),
             targets: ModelRc::from(Rc::clone(&self.choices.targets)),
-            today: jiff::ZonedDateTime::now().date().to_string().into(),
+            default_images_from: default_images_from(jiff::ZonedDateTime::now().date())
+                .to_string()
+                .into(),
         }
     }
 }
@@ -483,6 +494,12 @@ impl AoiDraw {
 mod tests {
     use super::*;
     use third_eye_client::storage::aoi_create::AoiSecret;
+
+    #[test]
+    fn suggests_images_from_30_days_back() {
+        let from = default_images_from(jiff::civil::date(2027, 1, 15));
+        assert_eq!(from.to_string(), "2026-12-16");
+    }
 
     const NOWHERE: &str = "http://127.0.0.1:1";
 

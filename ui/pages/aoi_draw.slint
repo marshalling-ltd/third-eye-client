@@ -38,7 +38,7 @@ export struct AoiFormData {
     schedules: [string],
     targets: [AoiTargetRow],
     // YYYY-MM-DD.
-    today: string,
+    default_images_from: string,
 }
 
 // What the user filled in; choices are indexes into AoiFormData's lists.
@@ -218,7 +218,7 @@ export component AoiForm inherits Rectangle {
 
                 Label { text: "Images from (YYYY-MM-DD)"; }
                 images_from := LineEdit {
-                    init => { self.text = root.data.today; }
+                    init => { self.text = root.data.default_images_from; }
                 }
             }
         }

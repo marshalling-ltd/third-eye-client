@@ -630,7 +630,7 @@ mod tests {
         let labels: Vec<String> = slint::Model::iter(&chart.ticks)
             .map(|t| t.label.to_string())
             .collect();
-        assert_eq!(labels, ["0", "12"]);
+        assert_eq!(labels, ["0", "3", "6", "9", "12"]);
         assert!(!chart.categorical);
     }
 
