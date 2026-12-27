@@ -9,8 +9,9 @@ use std::thread;
 use serde::{Deserialize, Serialize};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use third_eye_client::storage::AppStore;
+use third_eye_client::storage::aoi_analysis::target_label;
 use third_eye_client::storage::aoi_create::{
-    ANALYSIS_TARGETS, AoiSecrets, NewAoi, collection_label, name_url, outline_area_km2,
+    AoiSecrets, NewAoi, WATER_TARGETS, analyses_of, collection_label, name_url, outline_area_km2,
     outline_problem,
 };
 use third_eye_client::storage::aoi_list::AoiListItem;
@@ -93,6 +94,13 @@ pub(crate) struct AoiDraw {
     rx: mpsc::Receiver<DrawEvent>,
 }
 
+fn target_row(target: TargetName, chosen: &[TargetName]) -> AoiTargetRow {
+    AoiTargetRow {
+        name: target_label(target, None).into(),
+        checked: chosen.contains(&target),
+    }
+}
+
 impl AoiDraw {
     /// Not drawing, with the outline left unfinished last time, if any.
     pub(crate) fn new(store: &AppStore) -> Self {
@@ -108,12 +116,9 @@ impl AoiDraw {
         let choices = Choices {
             schedules: labels(SCHEDULES.iter().map(|(label, _)| (*label).to_owned())),
             targets: Rc::new(
-                ANALYSIS_TARGETS
+                WATER_TARGETS
                     .into_iter()
-                    .map(|target| AoiTargetRow {
-                        name: target.to_string().into(),
-                        checked: targets.contains(&target),
-                    })
+                    .map(|target| target_row(target, &targets))
                     .collect(),
             ),
             ..Choices::default()
@@ -291,22 +296,19 @@ impl AoiDraw {
         self.select_source(0);
     }
 
+    /// Ticks or unticks the water analysis at `index`; past them, vegetation.
     pub(crate) fn toggle_target(&mut self, index: usize) {
-        let Some(&target) = ANALYSIS_TARGETS.get(index) else {
-            return;
-        };
+        let water = WATER_TARGETS.get(index).copied();
+        let target = water.unwrap_or(TargetName::Vegetation);
         if self.targets.contains(&target) {
             self.targets.retain(|t| *t != target);
         } else {
             self.targets.push(target);
         }
-        self.choices.targets.set_row_data(
-            index,
-            AoiTargetRow {
-                name: target.to_string().into(),
-                checked: self.targets.contains(&target),
-            },
-        );
+        if water.is_some() {
+            let row = target_row(target, &self.targets);
+            self.choices.targets.set_row_data(index, row);
+        }
     }
 
     fn collections(&self) -> &[ImageCollection] {
@@ -335,7 +337,12 @@ impl AoiDraw {
             .ok_or("Choose a satellite source.")?;
         let storage = at(&secrets.storages, input.storage).ok_or("Choose a storage.")?;
         let collection = *at(&source.collections, input.collection).ok_or("Choose the imagery.")?;
-        if collection == ImageCollection::Sentinel2L1c && self.targets.is_empty() {
+        let mut targets = analyses_of(collection);
+        // The only choice needs no ticking.
+        if targets.len() > 1 {
+            targets.retain(|target| self.targets.contains(target));
+        }
+        if targets.is_empty() {
             return Err("Choose at least one analysis.".to_owned());
         }
         let date: jiff::civil::Date = input
@@ -349,10 +356,7 @@ impl AoiDraw {
             source_id: source.id,
             storage_id: storage.id,
             collection,
-            targets: ANALYSIS_TARGETS
-                .into_iter()
-                .filter(|target| self.targets.contains(target))
-                .collect(),
+            targets,
             schedule: at(&SCHEDULES, input.schedule).and_then(|(_, cron)| cron.map(str::to_owned)),
             images_from: format!("{date}T00:00:00Z"),
         })
@@ -466,15 +470,23 @@ impl AoiDraw {
             rectangle: self.draft.rectangle,
             has_draft: !self.draft.corners.is_empty(),
             can_finish: self.draft.corners.len() >= 3,
-            hint: hint.into(),
+            hint: if self.draft.corners.len() >= 3 {
+                format!("{hint} {}", self.area_text()).into()
+            } else {
+                hint.into()
+            },
             message: self.message.clone().into(),
             corners: ModelRc::from(Rc::clone(&self.handles)),
         }
     }
 
+    fn area_text(&self) -> String {
+        format!("{:.2} km²", outline_area_km2(&self.draft.corners))
+    }
+
     pub(crate) fn form_data(&self) -> AoiFormData {
         AoiFormData {
-            area: format!("{:.2} km²", outline_area_km2(&self.draft.corners)).into(),
+            area: self.area_text().into(),
             loading: self.loading,
             ready: self.secrets.is_some(),
             saving: self.saving,
@@ -483,6 +495,7 @@ impl AoiDraw {
             collections: self.choices.collections.clone(),
             schedules: self.choices.schedules.clone(),
             targets: ModelRc::from(Rc::clone(&self.choices.targets)),
+            vegetation: self.targets.contains(&TargetName::Vegetation),
             default_images_from: default_images_from(jiff::ZonedDateTime::now().date())
                 .to_string()
                 .into(),
@@ -662,11 +675,27 @@ mod tests {
         assert!(before.collections == after.collections && before.schedules == after.schedules);
         assert!(draw.form_open());
         assert!(draw.new_aoi(&input()).unwrap_err().contains("analysis"));
-        // Planet has no analyses to choose.
+        // Radar has one analysis, which needs no ticking.
+        let radar = AoiFormInput {
+            collection: 1,
+            ..input()
+        };
+        assert_eq!(
+            draw.new_aoi(&radar).unwrap().targets,
+            [TargetName::Vegetation]
+        );
+        draw.toggle_target(WATER_TARGETS.len());
+        assert!(draw.form_data().vegetation);
+        assert_eq!(
+            draw.new_aoi(&input()).unwrap().targets,
+            [TargetName::Vegetation]
+        );
+        // Planet's images are analysed for water only.
         draw.select_source(1);
         assert_eq!(draw.form_data().collections.row_count(), 1);
-        assert!(draw.new_aoi(&input()).is_ok());
+        assert!(draw.new_aoi(&input()).unwrap_err().contains("analysis"));
         draw.toggle_target(1);
+        assert_eq!(draw.new_aoi(&input()).unwrap().targets, [TargetName::Chl]);
         assert!(draw.form_data().targets.row_data(1).unwrap().checked);
     }
 

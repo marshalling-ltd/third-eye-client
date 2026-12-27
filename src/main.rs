@@ -82,9 +82,11 @@ use third_eye_client::storage::media::{
     CaptureMetadata as StoredCaptureMetadata, LocalMediaRecord, MediaStore, build_capture_text,
     build_details_text, build_info_subtitle, download_to_local, origin_label, state_label,
 };
-use third_eye_client::storage::nearby_cache::{CachedNearby, expire_fires, merge_nearby};
+use third_eye_client::storage::nearby_cache::{
+    CachedNearby, expire_fires, fire_cutoff_ms, merge_nearby,
+};
 use third_eye_client::storage::search::{
-    FIRE_LOOKBACK_HOURS, MAX_FIRES_PER_SEARCH, MAX_SEARCH_RADIUS_M, MIN_SEARCH_RADIUS_M,
+    FIRE_LOOKBACK_HOURS, FireCount, MAX_FIRES_PER_SEARCH, MAX_SEARCH_RADIUS_M, MIN_SEARCH_RADIUS_M,
     NearbyKind, NearbyResource,
 };
 use third_eye_client::update_check::{
@@ -613,6 +615,13 @@ struct NearbyResourcesState {
     /// Results are merged into `items` and a new fetch only happens when the
     /// visible map area leaves this circle (or the periodic refresh is due).
     covered: Option<(f64, f64, f64)>,
+    /// Whether that fetch was for a view too wide for single fires, which
+    /// were then not fetched.
+    covered_wide: bool,
+    /// Fires counted worldwide, shown while the view is that wide.
+    world_fires: Vec<FireCount>,
+    /// When they were fetched (Unix ms).
+    world_fires_at_ms: i64,
     /// No fetch is started before this time after a failed one, so a
     /// persistent error isn't retried on every settled pan.
     backoff_until_ms: i64,
@@ -661,6 +670,9 @@ impl NearbyResourcesState {
             fetch_in_progress: false,
             next_fetch_at_ms: 0,
             covered: None,
+            covered_wide: false,
+            world_fires: Vec::new(),
+            world_fires_at_ms: 0,
             backoff_until_ms: 0,
             aoi_images: std::collections::HashMap::new(),
             settling_view: None,
@@ -702,6 +714,10 @@ enum NearbyEvent {
         /// Fires the platform has in `area`; more than were fetched when the
         /// search hit `MAX_FIRES_PER_SEARCH`.
         fires_total: usize,
+        /// Whether the view was too wide for single fires.
+        wide: bool,
+        /// The worldwide counts, if they were due.
+        world_fires: Option<Vec<FireCount>>,
     },
 }
 
@@ -1727,11 +1743,13 @@ fn maybe_start_nearby_fetch(state: &mut ThirdEyeState, store: &AppStore) {
         return;
     }
     let view = (lat, lon, view_radius_m.min(MAX_SEARCH_RADIUS_M));
+    let wide = view_radius_m > MAX_SEARCH_RADIUS_M;
     let refresh_due = now_ms >= state.nearby.next_fetch_at_ms;
     let covered = state
         .nearby
         .covered
-        .is_some_and(|area| circle_contains(area, view));
+        .is_some_and(|area| circle_contains(area, view))
+        && state.nearby.covered_wide == wide;
     if covered && !refresh_due {
         state.nearby.settling_view = None;
         return;
@@ -1776,12 +1794,25 @@ fn maybe_start_nearby_fetch(state: &mut ThirdEyeState, store: &AppStore) {
         .map(|(id, (analysis_id, _))| (id.clone(), analysis_id.clone()))
         .collect();
     let cache = store.nearby_cache().clone();
+    // Panning a wide view searches again; the world is the same.
+    let world_due = wide && now_ms >= state.nearby.world_fires_at_ms + NEARBY_REFRESH_INTERVAL_MS;
     thread::spawn(move || {
         let mut result = search_client.nearby(&server_base, lat, lon, radius_m);
         // Fires are best-effort: a FIRMS failure must not hide AOIs/POIs.
         let mut fire_error = None;
         let mut fires_total = 0;
-        if let Ok(items) = &mut result {
+        let mut world_fires = None;
+        if wide {
+            if world_due && result.is_ok() {
+                match search_client.world_fires(&server_base) {
+                    Ok(found) => world_fires = Some(found),
+                    Err(err) => {
+                        eprintln!("failed to fetch the world's fires: {err}");
+                        fire_error = Some(err.to_string());
+                    }
+                }
+            }
+        } else if let Ok(items) = &mut result {
             match search_client.fires(&server_base, lat, lon, radius_m) {
                 Ok(found) => {
                     fires_total = found.total;
@@ -1796,7 +1827,8 @@ fn maybe_start_nearby_fetch(state: &mut ThirdEyeState, store: &AppStore) {
         let mut aoi_frames = std::collections::HashMap::new();
         if let Ok(items) = &mut result {
             // Saved before decoding, which drops the encoded image bytes.
-            let saved = cache.save_area(area, items, fire_error.is_none(), current_unix_ms());
+            let fires_refreshed = !wide && fire_error.is_none();
+            let saved = cache.save_area(area, items, fires_refreshed, current_unix_ms());
             if let Err(err) = saved {
                 eprintln!("failed to save the nearby cache: {err:#}");
             }
@@ -1808,6 +1840,8 @@ fn maybe_start_nearby_fetch(state: &mut ThirdEyeState, store: &AppStore) {
             aoi_frames,
             fire_error,
             fires_total,
+            wide,
+            world_fires,
         });
     });
 }
@@ -1869,7 +1903,7 @@ fn circle_contains(outer: (f64, f64, f64), inner: (f64, f64, f64)) -> bool {
 fn poll_nearby_events(state: &mut ThirdEyeState) -> bool {
     let mut changed = false;
     while let Ok(event) = state.nearby.event_rx.try_recv() {
-        let (area, result, aoi_frames, fire_error, fires_total) = match event {
+        let (area, result, aoi_frames, fire_error, fires_total, wide, world_fires) = match event {
             NearbyEvent::Cached { cached, aoi_frames } => {
                 // A search that already answered is newer than the cache.
                 if state.nearby.covered.is_none() && !cached.items.is_empty() {
@@ -1898,7 +1932,17 @@ fn poll_nearby_events(state: &mut ThirdEyeState) -> bool {
                 aoi_frames,
                 fire_error,
                 fires_total,
-            } => (area, result, aoi_frames, fire_error, fires_total),
+                wide,
+                world_fires,
+            } => (
+                area,
+                result,
+                aoi_frames,
+                fire_error,
+                fires_total,
+                wide,
+                world_fires,
+            ),
         };
         state.nearby.fetch_in_progress = false;
         if !state.auth.is_signed_in {
@@ -1907,10 +1951,16 @@ fn poll_nearby_events(state: &mut ThirdEyeState) -> bool {
         changed = true;
         match result {
             Ok(fresh) => {
-                merge_nearby(&mut state.nearby.items, area, fresh, fire_error.is_none());
+                let fires_refreshed = !wide && fire_error.is_none();
+                merge_nearby(&mut state.nearby.items, area, fresh, fires_refreshed);
+                if let Some(world_fires) = world_fires {
+                    state.nearby.world_fires = world_fires;
+                    state.nearby.world_fires_at_ms = current_unix_ms();
+                }
                 state.nearby.items_version += 1;
                 sync_aoi_images(&mut state.nearby, aoi_frames);
                 state.nearby.covered = Some(area);
+                state.nearby.covered_wide = wide;
                 state.nearby.saved_at_ms = None;
                 let items = &state.nearby.items;
                 let fires = items.iter().filter(|i| i.kind == NearbyKind::Fire).count();
@@ -1918,6 +1968,16 @@ fn poll_nearby_events(state: &mut ThirdEyeState) -> bool {
                     Some(err) => format!(
                         "Nearby: {} resource(s); fire lookup failed ({err}).",
                         items.len()
+                    ),
+                    None if wide => format!(
+                        "Nearby: {} resource(s), {} fire(s) worldwide (last {FIRE_LOOKBACK_HOURS} h).",
+                        items.len() - fires,
+                        state
+                            .nearby
+                            .world_fires
+                            .iter()
+                            .map(|f| u64::from(f.count))
+                            .sum::<u64>()
                     ),
                     None if fires_total > MAX_FIRES_PER_SEARCH => format!(
                         "Nearby: {} resource(s), {fires} fire(s); this view has {fires_total} \
@@ -2849,7 +2909,14 @@ fn expire_old_fires(state: &mut ThirdEyeState) -> bool {
         return false;
     }
     state.nearby.next_fire_expiry_ms = now_ms.saturating_add(FIRE_EXPIRY_INTERVAL_MS);
-    let expired = expire_fires(&mut state.nearby.items, now_ms);
+    let world_before = state.nearby.world_fires.len();
+    let cutoff = fire_cutoff_ms(now_ms);
+    state
+        .nearby
+        .world_fires
+        .retain(|fires| fires.newest_ms.is_none_or(|at| at >= cutoff));
+    let expired = expire_fires(&mut state.nearby.items, now_ms)
+        || state.nearby.world_fires.len() != world_before;
     if expired {
         state.nearby.items_version += 1;
     }
@@ -2890,7 +2957,8 @@ fn aoi_badge_needed(outline: &[(f64, f64)], tiles: &MapTilesState, zoom: u32) ->
 }
 
 /// The map's pins for `nearby.items`: one per resource, except that fires
-/// too close to tell apart at this zoom share one.
+/// too close to tell apart at this zoom share one. In a view too wide for
+/// single fires, the worldwide counts take their place.
 fn nearby_pins(state: &ThirdEyeState, tz: &jiff::tz::TimeZone) -> Vec<NearbyPin> {
     let (tiles, zoom) = (&state.map_tiles, state.map.zoom);
     let pin = |index: usize, item: &NearbyResource| {
@@ -2912,23 +2980,41 @@ fn nearby_pins(state: &ThirdEyeState, tz: &jiff::tz::TimeZone) -> Vec<NearbyPin>
     };
     let items = &state.nearby.items;
     let (origin_x, origin_y) = tiles.origin();
-    let fires = items
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| item.kind == NearbyKind::Fire)
-        .map(|(index, item)| {
-            let (x, y) = tiles.lat_lon_to_view_px(item.lat, item.lon, zoom);
-            PlacedFire {
-                x: f64::from(x) + origin_x,
-                y: f64::from(y) + origin_y,
-                seen_ms: item.observed_at_ms,
-                index,
-            }
-        });
+    let place = |fires: FireCount, index: Option<usize>| {
+        let (x, y) = tiles.lat_lon_to_view_px(fires.lat, fires.lon, zoom);
+        PlacedFire {
+            x: f64::from(x) + origin_x,
+            y: f64::from(y) + origin_y,
+            count: fires.count,
+            seen_ms: fires.newest_ms,
+            index,
+        }
+    };
+    let wide = tiles
+        .view_circle(zoom)
+        .is_some_and(|(_, _, radius_m)| radius_m > MAX_SEARCH_RADIUS_M);
+    let fires: Vec<PlacedFire> = if wide && !state.nearby.world_fires.is_empty() {
+        let world = state.nearby.world_fires.iter();
+        world.map(|&fires| place(fires, None)).collect()
+    } else {
+        items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.kind == NearbyKind::Fire)
+            .map(|(index, item)| {
+                let fire = FireCount {
+                    lat: item.lat,
+                    lon: item.lon,
+                    count: 1,
+                    newest_ms: item.observed_at_ms,
+                };
+                place(fire, Some(index))
+            })
+            .collect()
+    };
     let fire_pins = group_fires(fires).into_iter().map(|group| {
-        let single = pin(group.index, &items[group.index]);
-        if group.count == 1 {
-            return single;
+        if let (1, Some(index)) = (group.count, group.index) {
+            return pin(index, &items[index]);
         }
         let (x, y) = tiles.world_to_view(group.x, group.y);
         let newest = group.newest_ms.map_or_else(String::new, |ms| {
@@ -2937,9 +3023,17 @@ fn nearby_pins(state: &ThirdEyeState, tz: &jiff::tz::TimeZone) -> Vec<NearbyPin>
         NearbyPin {
             x,
             y,
-            label: format!("{} fires{newest}", group.count).into(),
+            label: format!(
+                "{} fire{}{newest}",
+                group.count,
+                if group.count == 1 { "" } else { "s" }
+            )
+            .into(),
+            kind: 3,
+            show_icon: true,
+            // Only an AOI's pin opens something.
+            index: -1,
             count: short_count(group.count).into(),
-            ..single
         }
     });
     // Fires first, so the other pins are drawn on top of them.
@@ -5146,6 +5240,8 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
         nearby.items_version += 1;
         nearby.aoi_images.clear();
         nearby.covered = None;
+        nearby.world_fires.clear();
+        nearby.world_fires_at_ms = 0;
         nearby.saved_at_ms = None;
         nearby.home_view = HomeView::NotStarted;
         state.aoi = None;
@@ -7075,6 +7171,8 @@ mod tests {
             aoi_frames: std::collections::HashMap::new(),
             fire_error: None,
             fires_total: 0,
+            wide: false,
+            world_fires: None,
         })
         .unwrap();
         poll_nearby_events(&mut state);
@@ -7097,6 +7195,8 @@ mod tests {
             aoi_frames: std::collections::HashMap::new(),
             fire_error: None,
             fires_total: 0,
+            wide: false,
+            world_fires: None,
         })
         .unwrap();
         poll_nearby_events(&mut state);
@@ -7192,6 +7292,53 @@ mod tests {
         let pins = super::nearby_pins(&state, &utc);
         assert_eq!(pins.len(), 3);
         assert!(pins.iter().all(|pin| pin.count.is_empty()));
+    }
+
+    #[test]
+    fn a_world_wide_view_shows_the_fires_of_the_world() {
+        let mut state = home_state();
+        state.nearby.items = vec![
+            NearbyResource {
+                kind: NearbyKind::Fire,
+                ..poi(42.9, 17.1)
+            },
+            poi(42.9, 17.1),
+        ];
+        let tx = state.nearby.event_tx.clone();
+        let world = |lat: f64, lon: f64| super::FireCount {
+            lat,
+            lon,
+            count: 1_250,
+            newest_ms: Some(super::current_unix_ms()),
+        };
+        state.auth.is_signed_in = true;
+        tx.send(NearbyEvent::Fetched {
+            area: (0.0, 0.0, super::MAX_SEARCH_RADIUS_M),
+            result: Ok(Vec::new()),
+            aoi_frames: std::collections::HashMap::new(),
+            fire_error: None,
+            fires_total: 0,
+            wide: true,
+            world_fires: Some(vec![world(-8.5, 20.0), world(-15.0, -55.0)]),
+        })
+        .unwrap();
+        assert!(poll_nearby_events(&mut state));
+        assert!(state.nearby.status_text.contains("2500 fire(s) worldwide"));
+        // Fires fetched one by one stay for when the map is zoomed in.
+        assert_eq!(state.nearby.items.len(), 2);
+
+        let utc = jiff::tz::TimeZone::UTC;
+        let counts = |state: &ThirdEyeState| -> Vec<String> {
+            super::nearby_pins(state, &utc)
+                .iter()
+                .filter(|pin| pin.kind == 3)
+                .map(|pin| pin.count.to_string())
+                .collect()
+        };
+        state.map.zoom = 2;
+        assert_eq!(counts(&state), ["1.2k", "1.2k"]);
+        state.map.zoom = 12;
+        assert_eq!(counts(&state), [""]);
     }
 
     #[test]

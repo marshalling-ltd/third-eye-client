@@ -13,14 +13,28 @@ use super::api::{ApiError, ApiSession, BACKEND_HTTP_TIMEOUT};
 /// More satellite sources and storages than anyone sets up.
 const MAX_SECRETS: i32 = 200;
 
-/// What an AOI's Sentinel-2 images can be analysed for.
-pub const ANALYSIS_TARGETS: [TargetName; 5] = [
+/// What images of water can be analysed for.
+pub const WATER_TARGETS: [TargetName; 5] = [
     TargetName::Pollution,
     TargetName::Chl,
     TargetName::Tsm,
     TargetName::Cdom,
     TargetName::Object,
 ];
+
+/// What images of a satellite can be analysed for, as on the web. Radar
+/// (Sentinel-1) sees land only.
+#[must_use]
+pub fn analyses_of(collection: ImageCollection) -> Vec<TargetName> {
+    match collection {
+        ImageCollection::Sentinel2L1c => WATER_TARGETS
+            .into_iter()
+            .chain([TargetName::Vegetation])
+            .collect(),
+        ImageCollection::Sentinel1Grd => vec![TargetName::Vegetation],
+        ImageCollection::PlanetAnalytic8bSrUdm2 => WATER_TARGETS.to_vec(),
+    }
+}
 
 /// A satellite source or storage set up on the platform. The server sends the
 /// credentials along with it; they are dropped on receipt.
@@ -48,7 +62,7 @@ pub struct NewAoi {
     pub source_id: uuid::Uuid,
     pub storage_id: uuid::Uuid,
     pub collection: ImageCollection,
-    /// Only used for Sentinel-2.
+    /// Some of [`analyses_of`] the collection.
     pub targets: Vec<TargetName>,
     /// When images are looked for: cron with seconds. `None`: never.
     pub schedule: Option<String>,
@@ -160,6 +174,8 @@ fn target(name: TargetName) -> Target {
     let (scale, vmax) = match name {
         TargetName::Pollution => (vec![0.75, 1.2, 0.5, 1.0], 10.0),
         TargetName::Object => (vec![0.0], 1.0),
+        // A plant index, from 0 (bare) to 1 (dense and green).
+        TargetName::Vegetation => (vec![0.0, 0.2, 0.4, 0.6, 0.8, 1.0], 1.0),
         _ => (vec![0.0, 2.0, 4.0, 6.0, 8.0, 10.0], 12.0),
     };
     Target::new(name, 0.05, scale, TargetType::Continuous, vmax)
@@ -178,11 +194,7 @@ impl From<&NewAoi> for CreateAoiSchema {
             vec![ring],
             geometry_one_of::Type::Polygon,
         )));
-        let options = if aoi.collection == ImageCollection::Sentinel2L1c {
-            aoi.targets.iter().copied().map(target).collect()
-        } else {
-            Vec::new()
-        };
+        let options = aoi.targets.iter().copied().map(target).collect();
         let mut schema = CreateAoiSchema::new(
             area,
             aoi.collection,
@@ -325,15 +337,21 @@ mod tests {
     }
 
     #[test]
-    fn only_sentinel_2_gets_analysis_targets() {
+    fn each_satellite_gets_the_analyses_it_can_see() {
+        use ImageCollection::{PlanetAnalytic8bSrUdm2, Sentinel1Grd, Sentinel2L1c};
+        assert_eq!(analyses_of(Sentinel1Grd), [TargetName::Vegetation]);
+        assert_eq!(analyses_of(PlanetAnalytic8bSrUdm2), WATER_TARGETS);
+        assert_eq!(analyses_of(Sentinel2L1c).len(), WATER_TARGETS.len() + 1);
+
         let mut aoi = new_aoi();
-        aoi.collection = ImageCollection::Sentinel1Grd;
-        assert_eq!(CreateAoiSchema::from(&aoi).options.len(), 0);
-        assert_eq!(collection_label(aoi.collection), "Sentinel-1");
-        assert_eq!(
-            collection_label(ImageCollection::PlanetAnalytic8bSrUdm2),
-            "Planet"
-        );
+        aoi.collection = Sentinel1Grd;
+        aoi.targets = analyses_of(Sentinel1Grd);
+        let options = CreateAoiSchema::from(&aoi).options;
+        assert_eq!(options.len(), 1);
+        assert_eq!(options[0].name, TargetName::Vegetation);
+        assert!((options[0].vmax - 1.0).abs() < f64::EPSILON);
+        assert_eq!(collection_label(Sentinel1Grd), "Sentinel-1");
+        assert_eq!(collection_label(PlanetAnalytic8bSrUdm2), "Planet");
     }
 
     #[test]

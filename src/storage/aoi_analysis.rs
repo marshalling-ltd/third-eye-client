@@ -13,28 +13,48 @@ use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use third_eye_openapi::apis::{aoi_handler_api, aoi_interactive_map_handler_api};
-use third_eye_openapi::models::TargetName;
+use third_eye_openapi::models::{ImageCollection, TargetName};
 
 use super::api::{ApiError, ApiSession, BACKEND_HTTP_TIMEOUT};
 use super::db::SharedDb;
 use super::search::decode_base64_image;
 
 /// Targets offered as map layers, in the order of the panel's view tabs.
-pub const VIEW_TARGETS: [TargetName; 5] = [
+pub const VIEW_TARGETS: [TargetName; 7] = [
     TargetName::Rgb,
     TargetName::Pollution,
     TargetName::Chl,
     TargetName::Tsm,
     TargetName::Cdom,
+    TargetName::Vegetation,
+    TargetName::Object,
 ];
 
 /// Targets charted over time (RGB has no value).
-pub const CHART_TARGETS: [TargetName; 4] = [
+pub const CHART_TARGETS: [TargetName; 5] = [
     TargetName::Pollution,
     TargetName::Chl,
     TargetName::Tsm,
     TargetName::Cdom,
+    TargetName::Vegetation,
 ];
+
+/// What a target is called, as on the web. `collection` is the satellite the
+/// images are from: a radar's picture is no photo.
+#[must_use]
+pub fn target_label(target: TargetName, collection: Option<ImageCollection>) -> &'static str {
+    match target {
+        TargetName::Rgb if collection == Some(ImageCollection::Sentinel1Grd) => "Radar",
+        TargetName::Rgb => "Photo",
+        TargetName::Pollution => "Water pollution",
+        TargetName::Chl => "Algae",
+        TargetName::Tsm => "Cloudy water",
+        TargetName::Cdom => "Organic matter",
+        TargetName::Object => "Objects on water",
+        TargetName::Burned => "Burned land",
+        TargetName::Vegetation => "Vegetation",
+    }
+}
 
 /// Colour-scale maximum when the AOI's options don't name one (the
 /// platform's default for CHL/TSM/CDOM).
@@ -52,6 +72,9 @@ pub struct AoiOverview {
     pub aoi_id: String,
     pub name: String,
     pub name_url: String,
+    /// The satellite. Absent from overviews cached before it was added.
+    #[serde(default)]
+    pub collection: Option<ImageCollection>,
     /// Colour-scale maximum per target, from the AOI's options.
     pub vmax: Vec<(TargetName, f64)>,
     /// Colour-bar ticks per target (the options' `scale`), before scaling to
@@ -334,6 +357,7 @@ impl AoiAnalysisClient {
             aoi_id: aoi_id.to_owned(),
             name: aoi.name,
             name_url: aoi.name_url,
+            collection: Some(aoi.image_collection),
             vmax: target_vmax(aoi.options.as_ref()),
             scale: target_scale(aoi.options.as_ref()),
             snapshots,
@@ -577,6 +601,7 @@ mod tests {
             aoi_id: "a1".into(),
             name: "Lumbarda".into(),
             name_url: "lumbarda".into(),
+            collection: None,
             vmax: vec![(TargetName::Chl, 12.0), (TargetName::Pollution, 10.0)],
             scale: Vec::new(),
             snapshots: points
@@ -755,7 +780,7 @@ mod tests {
                         {"id": uuid, "success": true, "target_name": "CHL",
                          "file_base64": png, "colorbar_base64": png},
                         {"id": uuid, "success": false, "target_name": "TSM"},
-                        {"id": uuid, "success": true, "target_name": "OBJECT", "file_base64": png}
+                        {"id": uuid, "success": true, "target_name": "BURNED", "file_base64": png}
                     ]
                 })
                 .to_string(),

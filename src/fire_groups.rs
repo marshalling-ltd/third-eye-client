@@ -8,17 +8,19 @@ use std::collections::HashMap;
 /// Size, in pixels, of the squares fires are grouped by.
 const CELL_PX: f64 = 64.0;
 
-/// A fire detection placed on the map at the current zoom.
+/// A fire detection, or several already counted together, placed on the map
+/// at the current zoom.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PlacedFire {
     /// Position in world pixels. Not relative to the view, so panning never
     /// regroups.
     pub(crate) x: f64,
     pub(crate) y: f64,
-    /// When it was detected (Unix ms).
+    pub(crate) count: u32,
+    /// When the newest was detected (Unix ms).
     pub(crate) seen_ms: Option<i64>,
-    /// Which resource it is.
-    pub(crate) index: usize,
+    /// Which resource it is; `None` if it came counted.
+    pub(crate) index: Option<usize>,
 }
 
 /// Fires drawn as one pin, at the middle of its detections.
@@ -29,7 +31,7 @@ pub(crate) struct FireGroup {
     pub(crate) count: u32,
     pub(crate) newest_ms: Option<i64>,
     /// Which resource the first detection is; the only one if `count` is 1.
-    pub(crate) index: usize,
+    pub(crate) index: Option<usize>,
 }
 
 /// One group per occupied square, in the order the squares are first met.
@@ -42,8 +44,8 @@ pub(crate) fn group_fires(fires: impl IntoIterator<Item = PlacedFire>) -> Vec<Fi
             .entry((cell(fire.x), cell(fire.y)))
             .or_insert(groups.len());
         if let Some(group) = groups.get_mut(at) {
-            group.count += 1;
-            let share = 1.0 / f64::from(group.count);
+            group.count = group.count.saturating_add(fire.count);
+            let share = f64::from(fire.count) / f64::from(group.count.max(1));
             group.x += (fire.x - group.x) * share;
             group.y += (fire.y - group.y) * share;
             group.newest_ms = group.newest_ms.max(fire.seen_ms);
@@ -51,7 +53,7 @@ pub(crate) fn group_fires(fires: impl IntoIterator<Item = PlacedFire>) -> Vec<Fi
             groups.push(FireGroup {
                 x: fire.x,
                 y: fire.y,
-                count: 1,
+                count: fire.count,
                 newest_ms: fire.seen_ms,
                 index: fire.index,
             });
@@ -77,8 +79,9 @@ mod tests {
         PlacedFire {
             x,
             y,
+            count: 1,
             seen_ms,
-            index,
+            index: Some(index),
         }
     }
 
@@ -93,11 +96,26 @@ mod tests {
         assert_eq!(groups.len(), 2);
         let first = groups[0];
         assert!((first.x - 20.0).abs() < 1e-9 && (first.y - 30.0).abs() < 1e-9);
-        assert_eq!((first.count, first.newest_ms, first.index), (3, Some(9), 3));
+        assert_eq!(
+            (first.count, first.newest_ms, first.index),
+            (3, Some(9), Some(3))
+        );
         assert_eq!(
             (groups[1].count, groups[1].newest_ms, groups[1].index),
-            (1, None, 4)
+            (1, None, Some(4))
         );
+    }
+
+    #[test]
+    fn counted_fires_weigh_as_many() {
+        let counted = PlacedFire {
+            count: 3,
+            index: None,
+            ..fire(40.0, 0.0, None, 0)
+        };
+        let groups = group_fires([fire(0.0, 0.0, None, 0), counted]);
+        assert_eq!((groups.len(), groups[0].count), (1, 4));
+        assert!((groups[0].x - 30.0).abs() < 1e-9);
     }
 
     #[test]

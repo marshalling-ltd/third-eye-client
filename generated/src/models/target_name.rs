@@ -26,6 +26,10 @@ pub enum TargetName {
     Pollution,
     #[serde(rename = "OBJECT")]
     Object,
+    #[serde(rename = "BURNED")]
+    Burned,
+    #[serde(rename = "VEGETATION")]
+    Vegetation,
 
 }
 
@@ -38,6 +42,8 @@ impl std::fmt::Display for TargetName {
             Self::Tsm => write!(f, "TSM"),
             Self::Pollution => write!(f, "POLLUTION"),
             Self::Object => write!(f, "OBJECT"),
+            Self::Burned => write!(f, "BURNED"),
+            Self::Vegetation => write!(f, "VEGETATION"),
         }
     }
 }

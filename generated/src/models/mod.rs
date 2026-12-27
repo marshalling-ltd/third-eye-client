@@ -76,6 +76,8 @@ pub mod firms_area_record;
 pub use self::firms_area_record::FirmsAreaRecord;
 pub mod firms_data_source;
 pub use self::firms_data_source::FirmsDataSource;
+pub mod firms_fire_group;
+pub use self::firms_fire_group::FirmsFireGroup;
 pub mod forgot_password_schema;
 pub use self::forgot_password_schema::ForgotPasswordSchema;
 pub mod gap_fill_parameters;

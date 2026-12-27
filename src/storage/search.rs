@@ -31,8 +31,9 @@ pub const MIN_SEARCH_RADIUS_M: f64 = 5_000.0;
 
 /// Largest radius, in meters, searched for AOI/POI/Magnetograph/fires: a
 /// whole sea or region. The platform has no maximum; this client-side guard
-/// keeps a world-wide view from asking for (and drawing) every fire on Earth,
-/// so zoomed out further only the middle of the view is searched.
+/// keeps a world-wide view from asking for (and drawing) every fire on Earth.
+/// Zoomed out further, only the middle of the view is searched, and fires come
+/// counted for the whole world, see [`SearchClient::world_fires`].
 pub const MAX_SEARCH_RADIUS_M: f64 = 2_000_000.0;
 
 /// How far back, in hours, to look for fire detections.
@@ -53,6 +54,17 @@ const FIRE_PAGE_SIZE: i64 = MAX_FIRES_PER_SEARCH as i64;
 pub struct FireSearch {
     pub fires: Vec<NearbyResource>,
     pub total: usize,
+}
+
+/// Fires of one part of the world, for a view too wide to fetch each one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FireCount {
+    /// The middle of the fires.
+    pub lat: f64,
+    pub lon: f64,
+    pub count: u32,
+    /// When the newest was detected (Unix ms).
+    pub newest_ms: Option<i64>,
 }
 
 /// Kind of resource returned by `/api/v1/search`, matching the
@@ -174,6 +186,25 @@ impl SearchClient {
             total: total.max(fires.len()),
             fires,
         })
+    }
+
+    /// Active fires of the whole world, counted per square of half a degree.
+    pub fn world_fires(&self, server_base: &str) -> Result<Vec<FireCount>, ApiError> {
+        let groups = self
+            .api
+            .call(server_base, &self.async_http, |configuration| async move {
+                firms_area_record_handler_api::world_firms_area_records_handler(&configuration)
+                    .await
+            })?;
+        Ok(groups
+            .into_iter()
+            .map(|group| FireCount {
+                lat: group.latitude,
+                lon: group.longitude,
+                count: u32::try_from(group.count).unwrap_or(0),
+                newest_ms: crate::formatting::parse_rfc3339_ms(&group.newest_at),
+            })
+            .collect())
     }
 
     /// `POST /api/v1/search` for `aoi`/`poi`/`intermagnet_analysis` resources
@@ -656,6 +687,31 @@ pub(crate) mod tests {
         assert_eq!(fires[0].kind, NearbyKind::Fire);
         assert!(fires[0].name.contains("12.5 MW"));
         assert_eq!((fires[0].lat, fires[0].lon), (42.7, 18.2));
+    }
+
+    #[test]
+    fn fires_of_the_whole_world_come_counted() {
+        let mut server = mockito::Server::new();
+        let store = signed_in_store(&mut server);
+        server
+            .mock("GET", "/api/v1/firms/area-records/world")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                r#"[{"latitude": -8.5, "longitude": 20.2, "count": 1250,
+                     "newest_at": "1970-01-01T00:00:05Z"}]"#,
+            )
+            .create();
+        let fires = store.search().world_fires(&server.url()).expect("fires");
+        assert_eq!(
+            fires,
+            [super::FireCount {
+                lat: -8.5,
+                lon: 20.2,
+                count: 1250,
+                newest_ms: Some(5_000)
+            }]
+        );
     }
 
     /// A FIRMS page of `count` detections, the platform reporting `total`.

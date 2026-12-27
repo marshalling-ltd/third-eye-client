@@ -49,7 +49,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 if-addrs = "0.15"
 tiny_http = { version = "0.12", optional = true }
 comfy-table = { version = "7", optional = true, default-features = false }
-webbrowser = "1.2.8"
+webbrowser = "1.2.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-location = { version = "0.3.2", default-features = false, features = ["std", "CLLocation", "CLLocationManager"] }

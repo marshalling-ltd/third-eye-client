@@ -56,6 +56,7 @@ Class | Method | HTTP request | Description
 *DeviceHandlerApi* | [**edit_device_handler**](docs/DeviceHandlerApi.md#edit_device_handler) | **PATCH** /api/v1/devices/{id} | 
 *DeviceHandlerApi* | [**get_device_handler**](docs/DeviceHandlerApi.md#get_device_handler) | **GET** /api/v1/devices/{id} | 
 *FirmsAreaRecordHandlerApi* | [**search_firms_area_records_handler**](docs/FirmsAreaRecordHandlerApi.md#search_firms_area_records_handler) | **POST** /api/v1/firms/area-records/search | 
+*FirmsAreaRecordHandlerApi* | [**world_firms_area_records_handler**](docs/FirmsAreaRecordHandlerApi.md#world_firms_area_records_handler) | **GET** /api/v1/firms/area-records/world | 
 *IntermagnetAnalysisHandlerApi* | [**create_intermagnet_analysis_handler**](docs/IntermagnetAnalysisHandlerApi.md#create_intermagnet_analysis_handler) | **POST** /api/v1/intermagnet-analysis | 
 *IntermagnetAnalysisHandlerApi* | [**delete_intermagnet_analysis_handler**](docs/IntermagnetAnalysisHandlerApi.md#delete_intermagnet_analysis_handler) | **DELETE** /api/v1/intermagnet-analysis/{id} | 
 *IntermagnetAnalysisHandlerApi* | [**get_intermagnet_analysis_handler**](docs/IntermagnetAnalysisHandlerApi.md#get_intermagnet_analysis_handler) | **GET** /api/v1/intermagnet-analysis/{id} | 
@@ -169,6 +170,7 @@ Class | Method | HTTP request | Description
  - [FilterOptions](docs/FilterOptions.md)
  - [FirmsAreaRecord](docs/FirmsAreaRecord.md)
  - [FirmsDataSource](docs/FirmsDataSource.md)
+ - [FirmsFireGroup](docs/FirmsFireGroup.md)
  - [ForgotPasswordSchema](docs/ForgotPasswordSchema.md)
  - [GapFillParameters](docs/GapFillParameters.md)
  - [Geometry](docs/Geometry.md)

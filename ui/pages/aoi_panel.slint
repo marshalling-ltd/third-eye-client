@@ -14,8 +14,12 @@ export struct AoiTick {
 // 10:3 ratio (AoiPanelMetrics.chart-*), else the line would not fill it.
 export struct AoiChart {
     title: string,
+    // The metric's short name, e.g. "CHL".
+    code: string,
     color: color,
     commands: string,
+    // A dot per measurement, in the same viewbox.
+    dots: string,
     // Selected snapshot, in 0..1 of the chart (y up).
     has_marker: bool,
     marker_x: float,
@@ -42,7 +46,7 @@ export struct AoiPanelData {
     title: string,
     // Loading/offline/error line; empty when there is nothing to say.
     status: string,
-    // View tabs (RGB, POLLUTION, ...) and the selected one.
+    // View tabs (Photo, Water pollution, ...) and the selected one.
     targets: [string],
     target_index: int,
     // "16.12.2026 @ 10:48:48 - 100%".
@@ -55,6 +59,8 @@ export struct AoiPanelData {
     charts: [AoiChart],
     first_date: string,
     last_date: string,
+    // Below the charts: what the values and pictures are from.
+    source_note: string,
 }
 
 // Width the panel takes from the right edge of the map, gap included.
@@ -114,11 +120,17 @@ export component AoiPanel inherits Rectangle {
         }
 
         // View tabs.
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
+        // Three in a row: the names are too long for one.
+        Rectangle {
+            height: ceil(root.data.targets.length / 3) * 20px;
             for name[i] in root.data.targets : Text {
+                x: Math.mod(i, 3) * self.width;
+                y: floor(i / 3) * 20px;
+                width: parent.width / 3;
+                height: 20px;
                 text: name;
+                vertical-alignment: center;
+                overflow: elide;
                 font-size: 12px;
                 font-weight: i == root.data.target_index ? 700 : 400;
                 color: i == root.data.target_index ? Theme.hud-live : Theme.hud-label;
@@ -231,6 +243,7 @@ export component AoiPanel inherits Rectangle {
                     spacing: 2px;
                     alignment: start;
                     HorizontalLayout {
+                        spacing: 6px;
                         Text {
                             text: chart.title;
                             font-size: 11px;
@@ -238,10 +251,17 @@ export component AoiPanel inherits Rectangle {
                             color: Theme.hud-text;
                         }
                         Text {
+                            text: chart.code;
+                            font-size: 9px;
+                            color: Theme.hud-label;
+                            vertical-alignment: center;
+                        }
+                        Text {
                             text: chart.value_label;
                             font-size: 11px;
                             color: chart.color;
                             horizontal-alignment: right;
+                            horizontal-stretch: 1;
                         }
                     }
                     HorizontalLayout {
@@ -282,11 +302,19 @@ export component AoiPanel inherits Rectangle {
                                 width: 100%;
                                 height: 100%;
                                 viewbox-width: 1000;
-                                viewbox-height: 250;
+                                viewbox-height: 300;
                                 commands: chart.commands;
                                 stroke: chart.color;
                                 stroke-width: 1.5px;
                                 fill: transparent;
+                            }
+                            Path {
+                                width: 100%;
+                                height: 100%;
+                                viewbox-width: 1000;
+                                viewbox-height: 300;
+                                commands: chart.dots;
+                                fill: chart.color;
                             }
                             if chart.has_marker : Rectangle {
                                 width: 8px;
@@ -318,6 +346,13 @@ export component AoiPanel inherits Rectangle {
                         color: Theme.hud-label;
                         horizontal-alignment: right;
                     }
+                }
+                if root.data.source_note != "" : Text {
+                    width: 26px + AoiPanelMetrics.chart-width;
+                    text: root.data.source_note;
+                    font-size: 10px;
+                    color: Theme.hud-label;
+                    wrap: word-wrap;
                 }
             }
         }

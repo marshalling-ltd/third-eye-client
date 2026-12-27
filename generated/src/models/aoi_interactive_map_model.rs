@@ -21,15 +21,19 @@ pub struct AoiInteractiveMapModel {
     pub area: Option<serde_json::Value>,
     #[serde(rename = "logo", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub logo: Option<Option<String>>,
+    /// The colour scale of each target, for the axes of its chart.
+    #[serde(rename = "options")]
+    pub options: Vec<models::Target>,
 }
 
 impl AoiInteractiveMapModel {
-    pub fn new(aoi_id: uuid::Uuid, aoi_name: String, area: Option<serde_json::Value>) -> AoiInteractiveMapModel {
+    pub fn new(aoi_id: uuid::Uuid, aoi_name: String, area: Option<serde_json::Value>, options: Vec<models::Target>) -> AoiInteractiveMapModel {
         AoiInteractiveMapModel {
             aoi_id,
             aoi_name,
             area,
             logo: None,
+            options,
         }
     }
 }

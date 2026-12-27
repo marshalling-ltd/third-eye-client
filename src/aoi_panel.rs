@@ -16,9 +16,10 @@ use slint::{Color, ModelRc, VecModel};
 use third_eye_client::formatting::{format_ms_date_in, format_ms_minutes_in};
 use third_eye_client::storage::aoi_analysis::{
     AoiAnalysisCache, AoiAnalysisClient, AoiOverview, CHART_TARGETS, SnapshotDetail, VIEW_TARGETS,
+    target_label,
 };
 use third_eye_client::storage::api::ApiError;
-use third_eye_openapi::models::TargetName;
+use third_eye_openapi::models::{ImageCollection, TargetName};
 
 use crate::map::{RgbaFrame, rgba_frame_to_slint_image};
 use crate::{AoiChart, AoiPanelData, AoiSnapshotRow, AoiTick, current_unix_ms, decode_aoi_image};
@@ -281,6 +282,7 @@ impl OpenAoi {
                 .find(|(t, _, _)| *t == target)
                 .and_then(|(_, _, colorbar)| colorbar.clone())
         });
+        let collection = self.overview.as_ref().and_then(|o| o.collection);
         let mut data = AoiPanelData {
             open: true,
             title: self.name.clone().into(),
@@ -288,7 +290,7 @@ impl OpenAoi {
             targets: ModelRc::new(VecModel::from(
                 targets
                     .iter()
-                    .map(|t| t.to_string().into())
+                    .map(|t| target_label(*t, collection).into())
                     .collect::<Vec<slint::SharedString>>(),
             )),
             target_index,
@@ -340,6 +342,7 @@ impl OpenAoi {
             data.first_date = format_ms_date_in(first.taken_at_ms, &tz).into();
             data.last_date = format_ms_date_in(last.taken_at_ms, &tz).into();
         }
+        data.source_note = source_note(overview, self.selected, &tz).into();
         data
     }
 
@@ -355,24 +358,45 @@ impl OpenAoi {
 /// `aoi_panel.slint` (`AoiPanelMetrics.chart-*`).
 const CHART_VIEWBOX: (f64, f64) = (1000.0, 300.0);
 
+/// What the values and pictures are from, below the charts.
+fn source_note(overview: &AoiOverview, selected: Option<usize>, tz: &TimeZone) -> String {
+    let mut notes = Vec::new();
+    if CHART_TARGETS.iter().any(|t| overview.has_series(*t)) {
+        notes.push("Estimated from satellite images, not a laboratory measurement.".to_owned());
+    }
+    let copernicus = matches!(
+        overview.collection,
+        Some(ImageCollection::Sentinel2L1c | ImageCollection::Sentinel1Grd)
+    );
+    if copernicus && let Some(snapshot) = selected.and_then(|i| overview.snapshots.get(i)) {
+        let taken = format_ms_date_in(snapshot.taken_at_ms, tz);
+        let year = taken.split('-').next().unwrap_or_default();
+        notes.push(format!(
+            "Contains modified Copernicus Sentinel data {year}."
+        ));
+    }
+    notes.join(" ")
+}
+
+/// Radius of a measurement's dot, in the chart's viewbox.
+const CHART_DOT: f64 = 7.0;
+
 fn chart(overview: &AoiOverview, target: TargetName, selected: Option<usize>) -> AoiChart {
     let points = overview.chart_points(target);
     let mut commands = String::new();
-    let mut pen_down = false;
-    for point in &points {
-        match point {
-            Some((x, y)) => {
-                let _ = write!(
-                    commands,
-                    "{}{:.1} {:.1} ",
-                    if pen_down { "L" } else { "M" },
-                    x * CHART_VIEWBOX.0,
-                    (1.0 - y) * CHART_VIEWBOX.1
-                );
-                pen_down = true;
-            }
-            None => pen_down = false,
-        }
+    let mut dots = String::new();
+    // The line goes on over snapshots without a value; the dots show which
+    // have one.
+    for (x, y) in points.iter().flatten() {
+        let (x, y) = (x * CHART_VIEWBOX.0, (1.0 - y) * CHART_VIEWBOX.1);
+        let pen = if commands.is_empty() { "M" } else { "L" };
+        let _ = write!(commands, "{pen}{x:.1} {y:.1} ");
+        let (left, across) = (x - CHART_DOT, 2.0 * CHART_DOT);
+        let _ = write!(
+            dots,
+            "M{left:.1} {y:.1} a{CHART_DOT} {CHART_DOT} 0 1 0 {across} 0 \
+             a{CHART_DOT} {CHART_DOT} 0 1 0 -{across} 0 Z "
+        );
     }
     let axis = overview.axis(target);
     let marker = selected.and_then(|i| points.get(i).copied().flatten());
@@ -380,9 +404,11 @@ fn chart(overview: &AoiOverview, target: TargetName, selected: Option<usize>) ->
         .and_then(|i| overview.snapshots.get(i))
         .and_then(|s| s.mean(target));
     AoiChart {
-        title: target.to_string().into(),
+        title: target_label(target, overview.collection).into(),
+        code: target.to_string().into(),
         color: chart_color(target),
         commands: commands.trim_end().to_owned().into(),
+        dots: dots.trim_end().to_owned().into(),
         has_marker: marker.is_some(),
         marker_x: marker.map_or(0.0, |(x, _)| x as f32),
         marker_y: marker.map_or(0.0, |(_, y)| y as f32),
@@ -409,6 +435,7 @@ fn chart_color(target: TargetName) -> Color {
         TargetName::Pollution => Color::from_rgb_u8(0xD4, 0x7F, 0xF4),
         TargetName::Chl => Color::from_rgb_u8(0x78, 0xC2, 0xFD),
         TargetName::Tsm => Color::from_rgb_u8(0xFD, 0x4E, 0x78),
+        TargetName::Vegetation => Color::from_rgb_u8(0x4C, 0xAF, 0x50),
         _ => Color::from_rgb_u8(0xF5, 0xB8, 0x41),
     }
 }
@@ -551,7 +578,7 @@ fn decoded(detail: SnapshotDetail) -> AoiEvent {
 
 #[cfg(test)]
 mod tests {
-    use super::{OpenAoi, chart, snapshot_time};
+    use super::{ImageCollection, OpenAoi, chart, snapshot_time, source_note};
     use std::sync::mpsc;
     use third_eye_client::storage::aoi_analysis::{AoiOverview, Snapshot};
     use third_eye_openapi::models::TargetName;
@@ -580,6 +607,7 @@ mod tests {
             aoi_id: "a1".into(),
             name: "lumbarda".into(),
             name_url: "lumbarda".into(),
+            collection: Some(ImageCollection::Sentinel2L1c),
             vmax: vec![(TargetName::Chl, 12.0)],
             scale: Vec::new(),
             snapshots: days
@@ -619,11 +647,16 @@ mod tests {
     }
 
     #[test]
-    fn chart_path_breaks_at_gaps_and_marks_the_selection() {
+    fn chart_path_goes_on_over_gaps_and_marks_the_selection() {
         let mut data = overview(&[0, 5, 10]);
         data.snapshots[1].means.clear();
         let chart = chart(&data, TargetName::Chl, Some(2));
-        assert_eq!(chart.commands.as_str(), "M0.0 150.0 M1000.0 150.0");
+        assert_eq!(chart.commands.as_str(), "M0.0 150.0 L1000.0 150.0");
+        assert_eq!(chart.dots.matches('M').count(), 2, "one per measurement");
+        assert_eq!(
+            (chart.title.as_str(), chart.code.as_str()),
+            ("Algae", "CHL")
+        );
         assert!(chart.has_marker);
         assert!((chart.marker_x - 1.0).abs() < 1e-6 && (chart.marker_y - 0.5).abs() < 1e-6);
         assert_eq!(chart.value_label.as_str(), "6.00");
@@ -632,6 +665,25 @@ mod tests {
             .collect();
         assert_eq!(labels, ["0", "3", "6", "9", "12"]);
         assert!(!chart.categorical);
+    }
+
+    #[test]
+    fn the_note_names_copernicus_for_its_satellites_only() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let mut data = overview(&[0]);
+        let note = source_note(&data, Some(0), &utc);
+        assert!(note.starts_with("Estimated") && note.ends_with("Sentinel data 1970."));
+        data.collection = Some(ImageCollection::PlanetAnalytic8bSrUdm2);
+        assert!(!source_note(&data, Some(0), &utc).contains("Copernicus"));
+    }
+
+    #[test]
+    fn a_radar_picture_is_not_called_a_photo() {
+        let mut data = overview(&[0]);
+        data.collection = Some(ImageCollection::Sentinel1Grd);
+        let (aoi, _commands) = open_with(data);
+        let first = slint::Model::row_data(&aoi.panel_data().targets, 0);
+        assert_eq!(first.as_deref(), Some("Radar"));
     }
 
     #[test]

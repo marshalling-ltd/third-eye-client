@@ -47,6 +47,7 @@ docs/FilterOptions.md
 docs/FirmsAreaRecord.md
 docs/FirmsAreaRecordHandlerApi.md
 docs/FirmsDataSource.md
+docs/FirmsFireGroup.md
 docs/ForgotPasswordSchema.md
 docs/GapFillParameters.md
 docs/Geometry.md
@@ -289,6 +290,7 @@ src/models/error_code.rs
 src/models/filter_options.rs
 src/models/firms_area_record.rs
 src/models/firms_data_source.rs
+src/models/firms_fire_group.rs
 src/models/forgot_password_schema.rs
 src/models/gap_fill_parameters.rs
 src/models/geometry.rs

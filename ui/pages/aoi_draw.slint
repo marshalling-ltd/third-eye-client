@@ -36,7 +36,9 @@ export struct AoiFormData {
     storages: [string],
     collections: [string],
     schedules: [string],
+    // For water; vegetation is apart, as Planet's images lack it.
     targets: [AoiTargetRow],
+    vegetation: bool,
     // YYYY-MM-DD.
     default_images_from: string,
 }
@@ -197,13 +199,21 @@ export component AoiForm inherits Rectangle {
                     enabled: root.data.ready;
                 }
 
-                if collection.current-value == "Sentinel-2" : VerticalLayout {
+                if collection.current-value == "Sentinel-1" : Label {
+                    text: "Analysis: Vegetation";
+                }
+                if collection.current-value == "Sentinel-2" || collection.current-value == "Planet" : VerticalLayout {
                     spacing: 6px;
                     Label { text: "Analyses"; }
                     for target[i] in root.data.targets : CheckBox {
                         text: target.name;
                         checked: target.checked;
                         toggled => { root.toggle_target(i); }
+                    }
+                    if collection.current-value == "Sentinel-2" : CheckBox {
+                        text: "Vegetation";
+                        checked: root.data.vegetation;
+                        toggled => { root.toggle_target(root.data.targets.length); }
                     }
                 }
 
