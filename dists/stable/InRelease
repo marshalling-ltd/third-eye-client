@@ -1,0 +1,30 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Tue, 29 Dec 2026 19:38:48 +0000
+Description: Third Eye desktop client
+Label: Third Eye
+Origin: Third Eye
+Suite: stable
+MD5Sum:
+ 25929b224472c65cef8f05cbc867396e             3684 main/binary-amd64/Packages
+ 68ee37b92104cbb1dd2925b449048443              930 main/binary-amd64/Packages.gz
+SHA1:
+ 116f9512a9f984b52acb10ae0539048f996a2d72             3684 main/binary-amd64/Packages
+ 6d585e2fd80446d864f66c0fec82db80a193248d              930 main/binary-amd64/Packages.gz
+SHA256:
+ 7b586a712c20453bbec857bdb9914dca136915ba7ed70acadc76daa86d0e0541             3684 main/binary-amd64/Packages
+ 989e379fafa4a073f06af7f75ac9c57c6136f8e6132b60099d3c427dc346344e              930 main/binary-amd64/Packages.gz
+SHA512:
+ 59d096e1413c5e869316825bc71c716fb15e624fee00df125f6944c5db1e2fd33c6c3280f3e8849e00682cd7b4c529e544c7566524a84026d97615877ca3b6be             3684 main/binary-amd64/Packages
+ 3861556f61ee38734b9da03dc9a3d24337d73577d6c12fa004deb37db74521ca39e9240b55bb215422b955794169fd4086a315472de2a219ce62b1fc5d95c2e0              930 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQTznmi54MlCBwF+oesKWHoNAGWygwUCazQMSAAKCRAKWHoNAGWy
+gy92AQDa7gqngMsYaUUGGXcXDBTvZv13YJ196BsJ6BkXSc4uSwEAqIbaa7x7m+DF
+Eao2Q5qRwT3/CMEerRE/KppL4By2fgA=
+=v95p
+-----END PGP SIGNATURE-----
