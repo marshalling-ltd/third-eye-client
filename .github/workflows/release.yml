@@ -19,11 +19,12 @@ jobs:
 
       # Homebrew no longer publishes x86_64 packages. Building ffmpeg from
       # source on an Intel runner took over 80 minutes and then failed, so
-      # Intel Macs get the ffmpeg (9.0.1) from our own v0.1.16 installer: keep
-      # that release. To update it, point these at a DMG with a newer one.
+      # Intel Macs get the ffmpeg (9.0.1) from our own 0.1.16 installer. It is
+      # kept in a release of its own, so that app releases can be deleted or
+      # made again. To update it, point these at a DMG with a newer one.
       - name: Get ffmpeg (x86_64)
         env:
-          DMG_URL: https://github.com/marshalling-ltd/third-eye-client/releases/download/v0.1.16/Third.Eye.Client.macos-universal.dmg
+          DMG_URL: https://github.com/marshalling-ltd/third-eye-client/releases/download/ffmpeg-macos-intel/ffmpeg-macos-intel-source.dmg
           DMG_SHA256: 778f08bc5c97d45e81ed268dbfd964761555c72e4748fae9a748d749988e4ad5
         run: |
           curl -fsSL --retry 3 "$DMG_URL" -o ffmpeg-source.dmg
