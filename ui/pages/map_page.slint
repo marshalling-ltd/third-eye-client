@@ -2,7 +2,7 @@ import { VerticalBox } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { AoiDrawData, AoiDrawTools, AoiForm, AoiFormData, AoiFormInput, DrawCorner } from "aoi_draw.slint";
 import { AoiList, AoiListData } from "aoi_list.slint";
-import { AoiPanel, AoiPanelData, AoiPanelMetrics } from "aoi_panel.slint";
+import { AoiLegend, AoiPanel, AoiPanelData, AoiPanelMetrics } from "aoi_panel.slint";
 
 export struct MapTile {
     x: length,
@@ -124,6 +124,18 @@ export component MapPage inherits Rectangle {
     property <int> nearby_detail_index: -1;
     // Label of the pin that was tapped.
     property <string> nearby_detail_label;
+    // A change of zoom level glides: what is on the map is drawn at this scale
+    // around a point of the view until it is back at 1.
+    in property <float> map_zoom_scale: 1;
+    in property <length> map_zoom_focus_x;
+    in property <length> map_zoom_focus_y;
+    pure function zoomed_x(x: length) -> length {
+        return x + (x + map_fli.content-x - root.map_zoom_focus_x) * (root.map_zoom_scale - 1);
+    }
+    pure function zoomed_y(y: length) -> length {
+        return y + (y + map_fli.content-y - root.map_zoom_focus_y) * (root.map_zoom_scale - 1);
+    }
+
     // Room the AOI panel takes on the right, so controls move out of its way.
     property <length> panel_inset: root.aoi_panel.open || (root.aoi_draw.active && root.aoi_draw.closed) ? AoiPanelMetrics.width + AoiPanelMetrics.gap : 0px;
 
@@ -179,13 +191,13 @@ export component MapPage inherits Rectangle {
             content-height: root.map_viewport_height;
 
             for tile in root.map_tiles : Image {
-                x: tile.x;
-                y: tile.y;
+                x: root.zoomed_x(tile.x);
+                y: root.zoomed_y(tile.y);
                 // +1px overlap hides hairline seams: with a fractional
                 // pan offset / HiDPI scale the renderer antialiases each
                 // tile's edges, letting the background bleed through.
-                width: tile.size + 1px;
-                height: tile.size + 1px;
+                width: tile.size * root.map_zoom_scale + 1px;
+                height: tile.size * root.map_zoom_scale + 1px;
                 source: tile.tile;
                 image-fit: fill;
             }
@@ -220,10 +232,10 @@ export component MapPage inherits Rectangle {
             // above, so every pin stays visible and correctly placed at any
             // zoom/pan, independent of which tiles happen to be loaded.
             for shape in root.aoi_shapes : Rectangle {
-                x: shape.x;
-                y: shape.y;
-                width: shape.width;
-                height: shape.height;
+                x: root.zoomed_x(shape.x);
+                y: root.zoomed_y(shape.y);
+                width: shape.width * root.map_zoom_scale;
+                height: shape.height * root.map_zoom_scale;
 
                 if shape.has_image : Image {
                     width: 100%;
@@ -253,8 +265,8 @@ export component MapPage inherits Rectangle {
             for pin[i] in root.nearby_pins : Rectangle {
                 width: !pin.show_icon ? 14px : (pin.kind == 0 ? 26px : 28px);
                 height: !pin.show_icon ? 14px : (pin.kind == 0 ? 26px : 28px);
-                x: pin.x - self.width / 2;
-                y: pin.kind == 0 ? pin.y - self.height : pin.y - self.height / 2;
+                x: root.zoomed_x(pin.x) - self.width / 2;
+                y: root.zoomed_y(pin.y) - (pin.kind == 0 ? self.height : self.height / 2);
                 background: transparent;
 
                 if pin.show_icon : Image {
@@ -301,8 +313,8 @@ export component MapPage inherits Rectangle {
                 && root.nearby_pins[root.nearby_detail_index].label == root.nearby_detail_label : Rectangle {
                 width: 180px;
                 height: 58px;
-                x: root.nearby_pins[root.nearby_detail_index].x - self.width / 2;
-                y: root.nearby_pins[root.nearby_detail_index].y - self.height - 14px;
+                x: root.zoomed_x(root.nearby_pins[root.nearby_detail_index].x) - self.width / 2;
+                y: root.zoomed_y(root.nearby_pins[root.nearby_detail_index].y) - self.height - 14px;
                 border-radius: 8px;
                 background: Theme.hud-panel-strong;
                 border-width: 1px;
@@ -332,8 +344,8 @@ export component MapPage inherits Rectangle {
             if root.map_has_pin : Rectangle {
                 width: 52px;
                 height: 52px;
-                x: root.map_pin_world_x - self.width / 2;
-                y: root.map_pin_world_y - self.height / 2;
+                x: root.zoomed_x(root.map_pin_world_x) - self.width / 2;
+                y: root.zoomed_y(root.map_pin_world_y) - self.height / 2;
                 background: #00000000;
 
                 Rectangle {
@@ -389,8 +401,8 @@ export component MapPage inherits Rectangle {
             if root.map_has_pin : Rectangle {
                 width: 140px;
                 height: 20px;
-                x: root.map_pin_world_x - self.width / 2;
-                y: root.map_pin_world_y + 30px;
+                x: root.zoomed_x(root.map_pin_world_x) - self.width / 2;
+                y: root.zoomed_y(root.map_pin_world_y) + 30px;
                 border-radius: 4px;
                 background: Theme.hud-panel;
 
@@ -425,20 +437,20 @@ export component MapPage inherits Rectangle {
                     // The edge from this corner to the next one.
                     property <DrawCorner> next: root.aoi_draw.corners[mod(i + 1, root.aoi_draw.corners.length)];
                     visible: i + 1 < root.aoi_draw.corners.length || root.aoi_draw.closed;
-                    x: min(corner.x, next.x);
-                    y: min(corner.y, next.y);
-                    width: max(1px, abs(next.x - corner.x));
-                    height: max(1px, abs(next.y - corner.y));
+                    x: root.zoomed_x(min(corner.x, next.x));
+                    y: root.zoomed_y(min(corner.y, next.y));
+                    width: max(1px, abs(next.x - corner.x) * root.map_zoom_scale);
+                    height: max(1px, abs(next.y - corner.y) * root.map_zoom_scale);
                     stroke: Theme.accent;
                     stroke-width: 2px;
-                    viewbox-width: self.width / 1px;
-                    viewbox-height: self.height / 1px;
+                    viewbox-width: max(1, abs(next.x - corner.x) / 1px);
+                    viewbox-height: max(1, abs(next.y - corner.y) / 1px);
                     MoveTo { x: (corner.x - min(corner.x, next.x)) / 1px; y: (corner.y - min(corner.y, next.y)) / 1px; }
                     LineTo { x: (next.x - min(corner.x, next.x)) / 1px; y: (next.y - min(corner.y, next.y)) / 1px; }
                 }
                 for corner[i] in root.aoi_draw.corners : Rectangle {
-                    x: corner.x - 7px;
-                    y: corner.y - 7px;
+                    x: root.zoomed_x(corner.x) - 7px;
+                    y: root.zoomed_y(corner.y) - 7px;
                     width: 14px;
                     height: 14px;
                     border-radius: 7px;
@@ -800,6 +812,11 @@ export component MapPage inherits Rectangle {
             select(id) => { root.aoi_list_select(id); }
         }
 
+        if root.aoi_panel.open && root.aoi_panel.has_legend : AoiLegend {
+            x: parent.width - root.panel_inset - self.width - AoiPanelMetrics.gap;
+            y: 66px;
+            source: root.aoi_panel.legend;
+        }
         if root.aoi_panel.open : AoiPanel {
             x: parent.width - self.width - AoiPanelMetrics.gap;
             y: 66px;

@@ -23,6 +23,7 @@ mod aoi_list;
 mod aoi_panel;
 mod fire_groups;
 mod map;
+mod scroll_zoom;
 
 use std::cell::RefCell;
 use std::fmt::Write;
@@ -40,8 +41,8 @@ use crate::fire_groups::{PlacedFire, group_fires, short_count};
 use anyhow::{Context, Result};
 use map::{
     DEFAULT_OSM_TILE_USER_AGENT, DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM, MapState, MapTilesState,
-    RgbaFrame, TileStyle, ViewportAnimation, compute_scale_bar, ease_out_cubic, haversine_m,
-    rgba_frame_to_slint_image,
+    RgbaFrame, TileStyle, ViewportAnimation, ZoomAnimation, compute_scale_bar, ease_out_cubic,
+    haversine_m, rgba_frame_to_slint_image,
 };
 #[cfg(target_os = "macos")]
 use map::{
@@ -778,6 +779,7 @@ struct ThirdEyeState {
     /// ignored until this passes or the new zoom's tiles have been applied.
     /// `0` means not engaged. See `scroll_zoom_allowed`.
     zoom_settle_until_ms: i64,
+    scroll_zoom: scroll_zoom::ScrollZoom,
     /// Zoom level captured when the current pinch gesture starts.
     pinch_start_zoom: Option<u32>,
     /// Last discrete step applied during an active pinch gesture.
@@ -798,6 +800,7 @@ struct ThirdEyeState {
     /// When the poll timer last rescanned for serial ports / Bluetooth GPS devices.
     nmea_serial_last_poll: Option<Instant>,
     viewport_anim: Option<ViewportAnimation>,
+    zoom_anim: Option<ZoomAnimation>,
     auth: AuthUiState,
     attached_metadata_text: String,
     /// Human-readable runtime identifier: version + executable path.
@@ -950,6 +953,7 @@ impl ThirdEyeState {
             map_initial_load_done: false,
             suppress_next_map_flick: false,
             zoom_settle_until_ms: 0,
+            scroll_zoom: scroll_zoom::ScrollZoom::default(),
             pinch_start_zoom: None,
             pinch_last_step: 0,
             config,
@@ -967,6 +971,7 @@ impl ThirdEyeState {
             nmea_serial_descriptions: std::collections::HashMap::new(),
             nmea_serial_last_poll: None,
             viewport_anim: None,
+            zoom_anim: None,
             auth,
             attached_metadata_text: String::new(),
             running_build_info: detect_running_build_info(),
@@ -1104,12 +1109,25 @@ impl ThirdEyeState {
         self.request_visible_map_tiles();
     }
 
+    /// The scale the map is drawn at while it glides into a new zoom level.
+    fn map_zoom_scale(&self, now: Instant) -> Option<f32> {
+        self.zoom_anim.as_ref()?.scale(self.map.zoom, now)
+    }
+
     fn set_map_zoom(&mut self, next_zoom: u32, focus_x: f64, focus_y: f64) {
         if next_zoom == self.map.zoom {
             return;
         }
         let bounded_zoom = next_zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         let current_zoom = self.map.zoom;
+        let now = Instant::now();
+        self.zoom_anim = Some(ZoomAnimation::new(
+            self.map_zoom_scale(now).unwrap_or(1.0),
+            current_zoom,
+            bounded_zoom,
+            (focus_x as f32, focus_y as f32),
+            now,
+        ));
         self.map_tiles
             .set_zoom_level(current_zoom, bounded_zoom, focus_x, focus_y);
         self.map.zoom = bounded_zoom;
@@ -3053,6 +3071,14 @@ fn set_nearby_pins(ui: &AppWindow, state: &ThirdEyeState) {
     ui.set_nearby_pins(ModelRc::new(VecModel::from(pins)));
 }
 
+fn apply_zoom_glide_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
+    if let Some(anim) = &state.zoom_anim {
+        ui.set_map_zoom_focus_x(anim.focus.0);
+        ui.set_map_zoom_focus_y(anim.focus.1);
+    }
+    ui.set_map_zoom_scale(state.map_zoom_scale(Instant::now()).unwrap_or(1.0));
+}
+
 fn apply_map_runtime_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
     ui.set_map_status(state.map.status.clone().into());
     ui.set_nearby_status(state.nearby.status_text.clone().into());
@@ -3093,6 +3119,7 @@ fn apply_map_runtime_to_ui(ui: &AppWindow, state: &ThirdEyeState) {
     } else {
         (target_vp_x, target_vp_y)
     };
+    apply_zoom_glide_to_ui(ui, state);
     ui.invoke_set_map_viewport(display_vp_x, display_vp_y, viewport_width, viewport_height);
     let tiles = state.map_tiles.visible_tiles(state.map.zoom);
     let tile_model = VecModel::from(
@@ -4000,9 +4027,8 @@ const PINCH_STEP_TWO_OUT_SCALE: f32 = 0.77;
 /// After a step, zoom is marked "settling" by storing a deadline in
 /// `settle_until_ms`. Further scroll/gesture events are ignored until the new
 /// zoom level's tiles have been applied (`fallback_zoom` cleared back to
-/// `None`) or the safety deadline passes. The result: one scroll notch / one
-/// trackpad or touchscreen gesture advances at most one zoom level (matching
-/// the +/- buttons); the user repeats the gesture to keep zooming.
+/// `None`) or the safety deadline passes. How far to scroll for a level is up to
+/// `scroll_zoom`.
 fn scroll_zoom_allowed(now_ms: i64, settle_until_ms: i64, fallback_zoom: Option<u32>) -> bool {
     settle_until_ms == 0 || fallback_zoom.is_none() || now_ms >= settle_until_ms
 }
@@ -4533,27 +4559,18 @@ fn register_callbacks(ui: &AppWindow, state: Rc<RefCell<ThirdEyeState>>, store: 
             let Ok(mut state) = state_for_map_scroll_zoom.try_borrow_mut() else {
                 return;
             };
-            // Scroll up / away from the user (positive delta) zooms in; scroll
-            // down / toward the user (negative delta) zooms out. A zero vertical
-            // delta (e.g. a purely horizontal trackpad swipe) is ignored.
-            let zoom_in = if delta_y > 0.0 {
-                true
-            } else if delta_y < 0.0 {
-                false
-            } else {
-                return;
-            };
-            // Rate-limit scroll/touch/trackpad zoom so one gesture advances at
-            // most one level: ignore events while the previous step's tiles are
-            // still being applied. Without this a single trackpad/touchscreen
-            // gesture could skip many zoom levels at once.
-            if !scroll_zoom_allowed(
-                current_unix_ms(),
+            // No step while the previous one still glides in or loads.
+            let now_ms = current_unix_ms();
+            let ready = scroll_zoom_allowed(
+                now_ms,
                 state.zoom_settle_until_ms,
                 state.map_tiles.fallback_zoom,
-            ) {
-                return;
-            }
+            );
+            // Scroll up / away from the user zooms in, down / toward them out.
+            let zoom_in = match state.scroll_zoom.step(delta_y, now_ms, ready) {
+                0 => return,
+                step => step > 0,
+            };
             state.set_map_visible_size(f64::from(viewport_width), f64::from(viewport_height));
             state.set_map_viewport(f64::from(viewport_x), f64::from(viewport_y));
             state.viewport_anim = None;
@@ -6775,7 +6792,15 @@ fn main() -> Result<()> {
             }
             ui.set_media_stream_active(state.media.media_stream_active);
             let current_zoom = state.map.zoom;
-            let (map_changed, map_error) = state.map_tiles.poll_loaded_tiles(current_zoom);
+            if state.zoom_anim.is_some() {
+                apply_zoom_glide_to_ui(&ui, &state);
+                if state.map_zoom_scale(Instant::now()).is_none() {
+                    ui.set_map_zoom_scale(1.0);
+                    state.zoom_anim = None;
+                }
+            }
+            let gliding = state.zoom_anim.is_some();
+            let (map_changed, map_error) = state.map_tiles.poll_loaded_tiles(current_zoom, gliding);
             let has_map_error = map_error.is_some();
             if let Some(error) = map_error {
                 state.map.status = error;

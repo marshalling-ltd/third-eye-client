@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 #[cfg(target_os = "macos")]
@@ -478,7 +479,9 @@ impl MapTilesState {
         }
     }
 
-    pub fn poll_loaded_tiles(&mut self, zoom_level: u32) -> (bool, Option<String>) {
+    /// While `gliding` into the level, the tiles of the one before are kept:
+    /// they fill what the new ones don't cover yet.
+    pub fn poll_loaded_tiles(&mut self, zoom_level: u32, gliding: bool) -> (bool, Option<String>) {
         let mut changed = false;
         let mut latest_error = None;
         while let Ok(result) = self.tile_result_rx.try_recv() {
@@ -510,8 +513,9 @@ impl MapTilesState {
                     .keys()
                     .filter(|coord| coord.z == zoom_level)
                     .count();
-                if current_loaded_count >= 8 {
+                if current_loaded_count >= 8 && !gliding {
                     self.fallback_zoom = None;
+                    changed = true;
                     self.loaded_tiles.retain(|coord, _| coord.z == zoom_level);
                     self.loading_tiles.retain(|coord| coord.z == zoom_level);
                 }
@@ -557,6 +561,42 @@ pub struct ViewportAnimation {
     pub target_vp_y: f32,
     pub elapsed_ms: f64,
     pub duration_ms: f64,
+}
+
+/// How long a change of zoom level takes to glide in.
+const ZOOM_GLIDE_MS: f32 = 180.0;
+
+/// The glide into a new zoom level: the map is drawn at a scale that starts
+/// where it looks as it did, and ends at 1.
+pub struct ZoomAnimation {
+    zoom: u32,
+    start_scale: f32,
+    /// The point of the view that stays in place.
+    pub focus: (f32, f32),
+    started: Instant,
+}
+
+impl ZoomAnimation {
+    /// `scale` is the one the map is drawn at now.
+    pub fn new(scale: f32, from: u32, to: u32, focus: (f32, f32), now: Instant) -> Self {
+        Self {
+            zoom: to,
+            start_scale: scale * f32::exp2(from as f32 - to as f32),
+            focus,
+            started: now,
+        }
+    }
+
+    /// The scale to draw `zoom` at. `None` when done, or when the map has
+    /// since gone to another level.
+    pub fn scale(&self, zoom: u32, now: Instant) -> Option<f32> {
+        let elapsed = now.duration_since(self.started).as_secs_f32() * 1000.0 / ZOOM_GLIDE_MS;
+        (zoom == self.zoom && elapsed < 1.0).then(|| {
+            let t = ease_out_cubic(f64::from(elapsed)) as f32;
+            // Even in levels, not in pixels
+            self.start_scale.powf(1.0 - t)
+        })
+    }
 }
 
 /// Ground resolution (meters per screen pixel) at `lat` for a Web Mercator
@@ -1367,7 +1407,7 @@ mod tests {
             .unwrap();
         state.set_style(TileStyle::Light);
         assert!(state.tile_cache.is_empty() && state.loaded_tiles.is_empty());
-        let (changed, _) = state.poll_loaded_tiles(14);
+        let (changed, _) = state.poll_loaded_tiles(14, false);
         assert!(!changed);
         assert!(state.loaded_tiles.is_empty());
     }
@@ -1593,7 +1633,7 @@ mod tests {
                 error: None,
             })
             .unwrap();
-        let (changed, err) = state.poll_loaded_tiles(14);
+        let (changed, err) = state.poll_loaded_tiles(14, false);
         assert!(changed);
         assert!(err.is_none());
         assert!(state.loaded_tiles.contains_key(&coord));
@@ -1615,7 +1655,7 @@ mod tests {
                 error: Some("boom".to_string()),
             })
             .unwrap();
-        let (changed, err) = state.poll_loaded_tiles(14);
+        let (changed, err) = state.poll_loaded_tiles(14, false);
         assert!(!changed);
         assert_eq!(err.as_deref(), Some("boom"));
     }
@@ -1633,7 +1673,7 @@ mod tests {
                 error: None,
             })
             .unwrap();
-        let (changed, _err) = state.poll_loaded_tiles(14);
+        let (changed, _err) = state.poll_loaded_tiles(14, false);
         assert!(!changed);
         assert!(state.tile_cache.contains_key(&coord));
         assert!(!state.loaded_tiles.contains_key(&coord));
@@ -1643,7 +1683,7 @@ mod tests {
     fn poll_loaded_tiles_clears_fallback_equal_to_zoom() {
         let mut state = MapTilesState::new();
         state.fallback_zoom = Some(14);
-        let _ = state.poll_loaded_tiles(14);
+        let _ = state.poll_loaded_tiles(14, false);
         assert!(state.fallback_zoom.is_none());
     }
 
@@ -1659,7 +1699,7 @@ mod tests {
         state
             .loaded_tiles
             .insert(TileCoordinate { z: 13, x: 0, y: 0 }, blank_image());
-        let _ = state.poll_loaded_tiles(14);
+        let _ = state.poll_loaded_tiles(14, false);
         assert!(state.fallback_zoom.is_none());
         assert!(state.loaded_tiles.keys().all(|c| c.z == 14));
         assert_eq!(state.loaded_tiles.len(), 8);
@@ -1674,8 +1714,42 @@ mod tests {
                 .loaded_tiles
                 .insert(TileCoordinate { z: 14, x: i, y: 0 }, blank_image());
         }
-        let _ = state.poll_loaded_tiles(14);
+        let _ = state.poll_loaded_tiles(14, false);
         assert_eq!(state.fallback_zoom, Some(13));
+    }
+
+    #[test]
+    fn poll_loaded_tiles_keeps_fallback_while_gliding() {
+        let mut state = MapTilesState::new();
+        state.fallback_zoom = Some(13);
+        for i in 0_isize..8 {
+            state
+                .loaded_tiles
+                .insert(TileCoordinate { z: 14, x: i, y: 0 }, blank_image());
+        }
+        assert!(!state.poll_loaded_tiles(14, true).0);
+        assert_eq!(state.fallback_zoom, Some(13));
+        // and drawn without them right after
+        assert!(state.poll_loaded_tiles(14, false).0);
+        assert!(state.fallback_zoom.is_none());
+    }
+
+    #[test]
+    fn a_zoom_glides_from_how_the_map_looked() {
+        let start = Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let into = ZoomAnimation::new(1.0, 13, 14, (0.0, 0.0), start);
+        assert_eq!(into.scale(14, start), Some(0.5));
+        let halfway = into.scale(14, at(60)).unwrap();
+        assert!(halfway > 0.5 && halfway < 1.0);
+        assert_eq!(into.scale(14, at(200)), None);
+        // the map was moved to another level meanwhile
+        assert_eq!(into.scale(9, at(60)), None);
+        // a second step goes on from there
+        let next = ZoomAnimation::new(halfway, 14, 15, (0.0, 0.0), at(60));
+        assert_eq!(next.scale(15, at(60)), Some(halfway / 2.0));
+        let out = ZoomAnimation::new(1.0, 14, 13, (0.0, 0.0), start);
+        assert_eq!(out.scale(13, start), Some(2.0));
     }
 
     // -----------------------------------------------------------------------
@@ -1863,7 +1937,7 @@ mod tests {
                 error: Some("stale".to_string()),
             })
             .unwrap();
-        let (changed, err) = state.poll_loaded_tiles(14);
+        let (changed, err) = state.poll_loaded_tiles(14, false);
         assert!(!changed);
         assert!(err.is_none());
         assert!(!state.loading_tiles.contains(&coord));
@@ -2018,7 +2092,7 @@ mod tests {
         state.request_visible_tiles(3, "agent");
         let mut changed = false;
         for _ in 0..200 {
-            let (c, _err) = state.poll_loaded_tiles(3);
+            let (c, _err) = state.poll_loaded_tiles(3, false);
             changed |= c;
             if state.loading_tiles.is_empty() {
                 break;

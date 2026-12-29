@@ -205,6 +205,9 @@ export component AppWindow inherits Window {
     in-out property <string> lat_lon_text;
     in-out property <string> zoom_text;
     in property <[MapTile]> map_tiles;
+    in property <float> map_zoom_scale: 1;
+    in property <length> map_zoom_focus_x;
+    in property <length> map_zoom_focus_y;
     // Live "what's around you" overlay for Map (AOI/POI/Intermagnet
     // analysis pins pulled from `/api/v1/search`).
     in property <[NearbyPin]> nearby_pins;
@@ -571,6 +574,9 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
                 map_tiles: root.map_tiles;
+                map_zoom_scale: root.map_zoom_scale;
+                map_zoom_focus_x: root.map_zoom_focus_x;
+                map_zoom_focus_y: root.map_zoom_focus_y;
                 nearby_pins: root.nearby_pins;
                 aoi_shapes: root.aoi_shapes;
                 nearby_status: root.nearby_status;
