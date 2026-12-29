@@ -7,6 +7,7 @@
 | Aws | Aws |
 | Gcs | Gcs |
 | SentinelHub | SentinelHub |
+| Copernicus | Copernicus |
 | Planet | Planet |
 | LocalStorage0 | LocalStorage0 |
 

@@ -20,7 +20,9 @@ pub enum ImageCollection {
     Sentinel1Grd,
     #[serde(rename = "PlanetAnalytic8bSrUdm2")]
     PlanetAnalytic8bSrUdm2,
-
+    /// One the server has and this client does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl std::fmt::Display for ImageCollection {
@@ -29,6 +31,7 @@ impl std::fmt::Display for ImageCollection {
             Self::Sentinel2L1c => write!(f, "Sentinel2L1c"),
             Self::Sentinel1Grd => write!(f, "Sentinel1Grd"),
             Self::PlanetAnalytic8bSrUdm2 => write!(f, "PlanetAnalytic8bSrUdm2"),
+            Self::Unknown => write!(f, "Unknown"),
         }
     }
 }

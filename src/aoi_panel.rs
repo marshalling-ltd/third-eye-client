@@ -578,9 +578,14 @@ fn decoded(detail: SnapshotDetail) -> AoiEvent {
 
 #[cfg(test)]
 mod tests {
-    use super::{ImageCollection, OpenAoi, chart, snapshot_time, source_note};
+    use super::{ApiError, ImageCollection, OpenAoi, chart, snapshot_time, source_note};
+    use slint::Model;
     use std::sync::mpsc;
-    use third_eye_client::storage::aoi_analysis::{AoiOverview, Snapshot};
+    use std::time::{Duration, Instant};
+    use third_eye_client::storage::AppStore;
+    use third_eye_client::storage::aoi_analysis::{
+        AoiOverview, Snapshot, SnapshotDetail, SnapshotLayer,
+    };
     use third_eye_openapi::models::TargetName;
 
     fn open_with(overview: AoiOverview) -> (OpenAoi, mpsc::Receiver<super::AoiCommand>) {
@@ -684,6 +689,112 @@ mod tests {
         let (aoi, _commands) = open_with(data);
         let first = slint::Model::row_data(&aoi.panel_data().targets, 0);
         assert_eq!(first.as_deref(), Some("Radar"));
+    }
+
+    fn detail(image_id: &str, visibility: Option<f64>) -> SnapshotDetail {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(2, 1)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let layer = |target, legend| SnapshotLayer {
+            target,
+            image_png: png.get_ref().clone(),
+            colorbar_png: legend,
+        };
+        SnapshotDetail {
+            image_id: image_id.into(),
+            visibility,
+            layers: vec![
+                layer(TargetName::Rgb, None),
+                layer(TargetName::Chl, Some(png.get_ref().clone())),
+                SnapshotLayer {
+                    image_png: b"damaged".to_vec(),
+                    ..layer(TargetName::Tsm, None)
+                },
+            ],
+        }
+    }
+
+    /// Polls until `done`, and returns the errors reported meanwhile.
+    fn poll_until(aoi: &mut OpenAoi, done: impl Fn(&OpenAoi) -> bool) -> Vec<ApiError> {
+        let start = Instant::now();
+        let mut errors = Vec::new();
+        while !done(aoi) {
+            assert!(start.elapsed() < Duration::from_secs(10), "{}", aoi.status);
+            errors.extend(aoi.poll().1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        errors
+    }
+
+    fn open_from(store: &AppStore, server: &str) -> OpenAoi {
+        OpenAoi::open(
+            "a1",
+            "Bay",
+            server.into(),
+            store.aoi_analysis().clone(),
+            store.aoi_cache().clone(),
+        )
+    }
+
+    #[test]
+    fn saved_snapshots_are_shown_without_the_server() {
+        let store = AppStore::open_in_memory().unwrap();
+        let cache = store.aoi_cache();
+        cache.save_overview(&overview(&[0, 1, 5]), 1).unwrap();
+        cache
+            .save_snapshot("a1", &detail("d5", Some(97.4)), 1)
+            .unwrap();
+        cache.save_snapshot("a1", &detail("d1", None), 1).unwrap();
+
+        let mut aoi = open_from(&store, "http://127.0.0.1:1");
+        assert_eq!(aoi.panel_data().title, "Bay");
+        let mut errors = poll_until(&mut aoi, |aoi| aoi.shown.is_some());
+        errors.extend(poll_until(&mut aoi, |aoi| {
+            aoi.status.starts_with("Server unreachable")
+        }));
+        assert_eq!(errors.len(), 1);
+
+        // The newest, with the two layers that can be read
+        let panel = aoi.panel_data();
+        assert_eq!(panel.title, "lumbarda");
+        assert!(panel.snapshot_label.ends_with("- 97%"));
+        assert!(panel.has_prev && !panel.has_next && !panel.has_legend);
+        assert_eq!(panel.targets.iter().collect::<Vec<_>>(), ["Photo", "Algae"]);
+        assert_eq!(aoi.map_layer().unwrap().size().width, 2);
+        let shown: Vec<_> = panel.snapshots.iter().map(|row| row.visibility).collect();
+        assert_eq!(shown, ["97%", "\u{2013}", "\u{2026}"]);
+        aoi.select_target(1);
+        assert!(aoi.panel_data().has_legend);
+
+        aoi.step(-1);
+        poll_until(&mut aoi, |aoi| {
+            aoi.shown
+                .as_ref()
+                .is_some_and(|shown| shown.image_id == "d1")
+        });
+        // Nothing saved of the oldest
+        aoi.step(-1);
+        poll_until(&mut aoi, |aoi| aoi.status.contains("not available"));
+    }
+
+    #[test]
+    fn says_when_nothing_is_saved_and_the_server_does_not_answer() {
+        let store = AppStore::open_in_memory().unwrap();
+        let mut aoi = open_from(&store, "http://127.0.0.1:1");
+        let errors = poll_until(&mut aoi, |aoi| aoi.status.starts_with("Could not load"));
+        assert_eq!(errors.len(), 1);
+        let panel = aoi.panel_data();
+        assert!(panel.open && panel.snapshots.row_count() == 0);
+        assert!(aoi.map_layer().is_none());
+    }
+
+    #[test]
+    fn an_aoi_without_images_says_so() {
+        let (aoi, commands) = open_with(overview(&[]));
+        assert_eq!(aoi.status, "No analysed images yet.");
+        assert!(commands.try_recv().is_err());
+        assert_eq!(aoi.panel_data().charts.row_count(), 0);
     }
 
     #[test]

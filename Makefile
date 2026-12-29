@@ -8,10 +8,10 @@ code:
 	@rustup run nightly cargo machete
 	@rustup run nightly cargo audit
 	@rustup run nightly cargo deny --log-level error check
-	@typos
-	@rustup run nightly cargo fmt
 	@rustup run nightly cargo fix --allow-dirty --allow-no-vcs --allow-staged
 	@rustup run nightly cargo clippy --fix --allow-dirty --allow-staged --all-targets --all-features -- -W clippy::pedantic
+	@typos
+	@rustup run nightly cargo fmt
 	@# Same strict lint as .github/workflows/ci.yml: pedantic warnings fail the build.
 	@rustup run nightly cargo clippy --all-targets --all-features -- -W clippy::pedantic -D warnings
 	@rustup run nightly cargo test --doc
@@ -63,9 +63,7 @@ bump-patch:
 
 open-api:
 	@openapi-generator-cli generate -i https://third-eye.marshalling.eu/api/v1/api-doc/openapi.json -g rust -o ./generated --skip-validate-spec
-	@# The generator template pins reqwest ^0.12; the client uses 0.13 and the types must match.
-	@sed -i.bak 's/^reqwest = { version = "^0.12"/reqwest = { version = "^0.13"/' ./generated/Cargo.toml && rm -f ./generated/Cargo.toml.bak
-	@grep -q 'reqwest = { version = "^0.13"' ./generated/Cargo.toml || { echo "generated/Cargo.toml: reqwest patch failed"; exit 1; }
+	@./scripts/patch_open_api.sh ./generated
 
 requirements:
 	@echo "third-eye-client: requirements\n"

@@ -11,7 +11,6 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-/// 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 pub enum ClientType {
     #[serde(rename = "Aws")]
@@ -20,11 +19,15 @@ pub enum ClientType {
     Gcs,
     #[serde(rename = "SentinelHub")]
     SentinelHub,
+    #[serde(rename = "Copernicus")]
+    Copernicus,
     #[serde(rename = "Planet")]
     Planet,
     #[serde(rename = "LocalStorage0")]
     LocalStorage0,
-
+    /// One the server has and this client does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl std::fmt::Display for ClientType {
@@ -33,8 +36,10 @@ impl std::fmt::Display for ClientType {
             Self::Aws => write!(f, "Aws"),
             Self::Gcs => write!(f, "Gcs"),
             Self::SentinelHub => write!(f, "SentinelHub"),
+            Self::Copernicus => write!(f, "Copernicus"),
             Self::Planet => write!(f, "Planet"),
             Self::LocalStorage0 => write!(f, "LocalStorage0"),
+            Self::Unknown => write!(f, "Unknown"),
         }
     }
 }

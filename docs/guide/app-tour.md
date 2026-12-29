@@ -54,7 +54,7 @@ Once an area is opened, all its snapshots are downloaded in the background and s
 
 1. Click **Draw area**. Choose **Corners** to place the corners one by one, or **Rectangle** to click two opposite corners. You can still drag and zoom the map. **Undo** or Backspace removes the last corner.
 2. Click the first corner, press Enter or click **Finish** to close the outline. Drag a corner to move it. An outline may not cross itself. The area in km² is shown from the third corner on, and in the form.
-3. Fill in the form: name, satellite source, imagery, which analyses to run (Sentinel-2: water and vegetation, Planet: water, Sentinel-1: vegetation, through clouds too), storage, how often to look for new images, and from which date (30 days back unless you change it). The sources and storages are the ones set up on the web.
+3. Fill in the form: name, satellite source, imagery, which analyses to run (Sentinel-2: water and vegetation, Planet: water, Sentinel-1: vegetation, through clouds too), storage, how often to look for new images, and from which date (30 days back unless you change it). The sources (Sentinel Hub, Copernicus Data Space, which is free, or Planet) and storages are the ones set up on the web.
 4. **Save** creates the area on the server and opens it. Its outline can't be changed afterwards.
 
 **Close** or Esc leaves drawing and keeps the outline on this computer; **Continue drawing** picks it up again, also after a restart. That way you can draw offline and save once you are back online. **Discard** and signing out delete it.

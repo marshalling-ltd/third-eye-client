@@ -33,6 +33,7 @@ pub fn analyses_of(collection: ImageCollection) -> Vec<TargetName> {
             .collect(),
         ImageCollection::Sentinel1Grd => vec![TargetName::Vegetation],
         ImageCollection::PlanetAnalytic8bSrUdm2 => WATER_TARGETS.to_vec(),
+        ImageCollection::Unknown => vec![],
     }
 }
 
@@ -70,12 +71,14 @@ pub struct NewAoi {
     pub images_from: String,
 }
 
+/// Empty for a satellite newer than this client.
 #[must_use]
 pub fn collection_label(collection: ImageCollection) -> &'static str {
     match collection {
         ImageCollection::Sentinel2L1c => "Sentinel-2",
         ImageCollection::Sentinel1Grd => "Sentinel-1",
         ImageCollection::PlanetAnalytic8bSrUdm2 => "Planet",
+        ImageCollection::Unknown => "",
     }
 }
 
@@ -254,15 +257,23 @@ impl AoiCreateClient {
         let mut secrets = AoiSecrets::default();
         for secret in response.items {
             let list = match secret.client {
-                ClientType::SentinelHub | ClientType::Planet => &mut secrets.sources,
+                ClientType::SentinelHub | ClientType::Copernicus | ClientType::Planet => {
+                    &mut secrets.sources
+                }
                 ClientType::Aws | ClientType::Gcs | ClientType::LocalStorage0 => {
                     &mut secrets.storages
                 }
+                // Newer than this client, which would not know what to offer for it.
+                ClientType::Unknown => continue,
             };
             list.push(AoiSecret {
                 id: secret.id,
                 label: format!("{} - {}", secret.name, secret.client),
-                collections: secret.image_collections,
+                collections: secret
+                    .image_collections
+                    .into_iter()
+                    .filter(|collection| *collection != ImageCollection::Unknown)
+                    .collect(),
             });
         }
         Ok(secrets)
@@ -338,7 +349,7 @@ mod tests {
 
     #[test]
     fn each_satellite_gets_the_analyses_it_can_see() {
-        use ImageCollection::{PlanetAnalytic8bSrUdm2, Sentinel1Grd, Sentinel2L1c};
+        use ImageCollection::{PlanetAnalytic8bSrUdm2, Sentinel1Grd, Sentinel2L1c, Unknown};
         assert_eq!(analyses_of(Sentinel1Grd), [TargetName::Vegetation]);
         assert_eq!(analyses_of(PlanetAnalytic8bSrUdm2), WATER_TARGETS);
         assert_eq!(analyses_of(Sentinel2L1c).len(), WATER_TARGETS.len() + 1);
@@ -352,6 +363,11 @@ mod tests {
         assert!((options[0].vmax - 1.0).abs() < f64::EPSILON);
         assert_eq!(collection_label(Sentinel1Grd), "Sentinel-1");
         assert_eq!(collection_label(PlanetAnalytic8bSrUdm2), "Planet");
+        assert_eq!(collection_label(Unknown), "");
+        assert_eq!(
+            analyses_of(Unknown),
+            [] as [third_eye_openapi::models::TargetName; 0]
+        );
     }
 
     #[test]
@@ -371,15 +387,23 @@ mod tests {
             .match_query(Matcher::UrlEncoded("user_id".into(), "u1".into()))
             .with_header("content-type", "application/json")
             .with_body(
-                json!({"items": [secret("Gcs", &[]), secret("SentinelHub", &["Sentinel2L1c", "Sentinel1Grd"])],
-                       "limit": 200, "page": 1, "total": 2})
+                json!({"items": [
+                           secret("Gcs", &[]),
+                           secret("SentinelHub", &["Sentinel2L1c", "Sentinel1Grd"]),
+                           secret("NotKnownYet", &["Sentinel2L1c"]),
+                           secret("Copernicus", &["Sentinel2L1c", "NotKnownYet", "Sentinel1Grd"]),
+                       ],
+                       "limit": 200, "page": 1, "total": 4})
                 .to_string(),
             )
             .create();
         let secrets = store.aoi_create().secrets(&server.url()).unwrap();
         assert_eq!(secrets.sources[0].label, "mine - SentinelHub");
+        assert_eq!(secrets.sources[1].label, "mine - Copernicus");
         assert_eq!(secrets.sources[0].collections.len(), 2);
+        assert_eq!(secrets.sources[1].collections.len(), 2);
         assert_eq!(secrets.storages[0].label, "mine - Gcs");
+        assert_eq!((secrets.sources.len(), secrets.storages.len()), (2, 1));
         assert!(!format!("{secrets:?}").contains("hunter2"));
     }
 

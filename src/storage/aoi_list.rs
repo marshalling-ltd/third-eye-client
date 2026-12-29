@@ -251,7 +251,9 @@ pub(crate) mod tests {
                 .with_body(json!({"items": items, "limit": 100, "page": 1, "total": 3}).to_string())
                 .create()
         };
-        let first = page("1", vec![aoi_json(b, "split"), aoi_json(a, "Bay")]);
+        let mut split = aoi_json(b, "split");
+        split["source_secret_type"] = json!("Copernicus");
+        let first = page("1", vec![split, aoi_json(a, "Bay")]);
         // `a` again: the pages shifted between the two requests.
         let second = page("2", vec![aoi_json(a, "Bay")]);
         let items = store.aoi_list().list(&server.url()).unwrap();
@@ -262,6 +264,30 @@ pub(crate) mod tests {
         assert_eq!(items[0].id, a.to_string());
         assert_eq!(items[0].collection, "Sentinel-2");
         assert_eq!(items[0].outline[1], (42.0, 18.2));
+    }
+
+    #[test]
+    fn lists_aois_of_sources_and_satellites_it_does_not_know() {
+        let mut server = mockito::Server::new();
+        let store = signed_in(&mut server, "u1", "Admin");
+        let mut newer = aoi_json(uuid::Uuid::new_v4(), "newer");
+        newer["source_secret_type"] = json!("NotKnownYet");
+        newer["image_collection"] = json!("NotKnownYet");
+        let known = aoi_json(uuid::Uuid::new_v4(), "Split");
+        server
+            .mock("GET", "/api/v1/aois")
+            .match_query(Matcher::Any)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({"items": [newer, known], "limit": 100, "page": 1, "total": 2}).to_string(),
+            )
+            .create();
+        let items = store.aoi_list().list(&server.url()).unwrap();
+        let shown: Vec<_> = items
+            .iter()
+            .map(|i| (i.name.as_str(), i.collection.as_str(), i.outline.len()))
+            .collect();
+        assert_eq!(shown, [("newer", "", 4), ("Split", "Sentinel-2", 4)]);
     }
 
     #[test]
